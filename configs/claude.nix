@@ -205,6 +205,10 @@ in
       `rex whoami --json`, then use `rex --help` and `rex COMMAND --help`.
     '';
 
+    # Answers "what's set up in my configs" by reading this repo: a map of where
+    # each kind of setting lives, plus recipes (keymap index, live vs pending).
+    home.file.".claude/skills/configs-guide/SKILL.md".source = ./skills/configs-guide/SKILL.md;
+
     # Rebuild this flake from an agent: runs in a Rex pane below so the user approves sudo
     # (Touch ID) themselves, then the agent reads the result.
     home.file.".claude/skills/configs-rebuild/SKILL.md".text = ''
@@ -322,61 +326,92 @@ in
       runs `tailscale up` on the MacBook. Tailscale SSH may also ask Zeek for a browser check.
     '';
 
-    # Phased builds reviewed in Neovim: one phase at a time, uncommitted, in a rex
-    # pane below the agent.
-    home.file.".claude/skills/phase-review/SKILL.md".text = ''
+    # Review someone's PRs and leave draft comments in Zeek's voice as pending GitHub
+    # reviews, which only he sees until he submits them.
+    home.file.".claude/skills/pr-review-drafts/SKILL.md".text = ''
       ---
-      name: phase-review
-      description: Build a planned change in phases and stop after each one for the user to review the uncommitted diff in Neovim, in a Rex pane below the agent. Use when the user asks to work in phases, to review each phase or step before it is committed, to "bring up the diff", or for "the review setup with rex".
+      name: pr-review-drafts
+      description: Review a teammate's open pull requests and draft short review comments in Zeek's voice as pending GitHub reviews that only he sees until he submits them. Use when Zeek asks to review someone's PRs, "draft comments on <person>'s prs", "code-review X's prs and leave comments", or to redo or trim drafted review comments.
       ---
 
-      # Phase review
+      # PR review drafts
 
-      The user reads every phase in Neovim before it is committed. Nothing is committed,
-      pushed or started early.
+      Zeek reviews a teammate's PRs: he reads what each one does, Claude finds the real
+      problems, and he gets draft comments he can tweak and submit himself. Claude never
+      submits a review and never posts a comment that is visible to anyone else.
 
-      ## Before the first phase
+      ## 1. Find the PRs
 
-      - Agree the phases with the user: a short table of what each one holds and what ends
-        it. Put the same table on the ticket if there is one.
-      - Work in the primary checkout on the ticket's branch. No worktrees.
-      - Keep a phase small enough to read in one sitting, and never mix two purposes in one.
+      `gh pr list -R <org>/<repo> --author <login> --json number,title,url,isDraft`
+      across the org's repos (the org of the repo you're in, from its remote; ask if unclear). Skip drafts and anything untouched for weeks unless he asks;
+      say which were skipped. Ignore PRs by people he said to ignore.
 
-      ## Each phase
+      ## 2. Review
 
-      1. Build the phase. Leave every change uncommitted.
-      2. Run the repo's full check (`make check`, `pnpm check`, ...) and fix what it finds.
-         Say plainly what passed and what was not run.
-      3. Open the diff in a pane below your own, from the repo's root:
+      Run the `code-review` skill once per PR, one PR URL per call: it reviews only the
+      first target it is given. Start them together so they run in parallel. While they
+      run, read each PR's description and diff (`gh pr diff`) and the failing checks
+      (`gh run view <id> --log-failed`), so findings can be tied to what CI already shows.
 
-         ```sh
-         rex split -s "$REX_SESSION" -b "$REX_BLOCK" --split=below --ratio 65 \
-           -c "$PWD" -- nvim -c "DiffviewOpen"
-         ```
+      ## 3. Walk him through it
 
-         `DiffviewOpen` with no argument shows the working tree against HEAD, untracked
-         files included, which is exactly the phase. To show a whole branch after its
-         phases are committed, use `nvim -c "DiffviewOpen main...HEAD"`.
-         Confirm it opened with `rex capture -s "$REX_SESSION" -b BLOCK --trim | head`.
-      4. Stop and tell the user, in this order:
-         - that the phase is uncommitted and where the diff is open;
-         - the files to read, in reading order, one line each on what changed;
-         - anything that differs from the agreed plan, and why;
-         - what to look at closely (behaviour changes, risks, things left out).
-      5. Wait. On changes, edit, rerun the check, and say what moved; the open Neovim
-         reloads the files. On "commit", commit that phase alone, then start the next one.
+      Before any comments: for each PR, a plain-language "what this does and why", with
+      the few code snippets that matter (the core function, the risky bit), then the
+      findings ranked, blockers first. Say when a finding is uncertain.
 
-      ## Rules
+      ## 4. Draft as pending reviews
 
-      - One commit per phase, made only after the user says so. Never amend an earlier
-        phase's commit; a fix found later is its own commit.
-      - Never push, open a pull request or deploy as part of a phase. Ask first.
-      - A migration is generated by the repo's own command and is not applied to a shared
-        or local database just to test the phase, unless the user asks.
-      - Leave panes the user opened alone. Open one new pane per review; the user closes it.
-      - If a phase turns up something the plan missed, say so at the stop, with a
-        recommendation, and do not build it into the phase unasked.
+      A review created with no `event` stays PENDING: only Zeek sees it, under his
+      account, and he submits it from the PR's Files changed tab ("Finish your review").
+      Before creating one, check he has no pending review there already (one per PR).
+
+      POST `repos/<org>/<repo>/pulls/<n>/reviews` with `commit_id` (the head sha),
+      `body`, and `comments: [{path, line, side: "RIGHT", body}]`. An inline comment's
+      line must be an added or context line on the new side of the diff, or the whole
+      call fails with 422: parse the diff's hunks for valid lines first, use the nearest
+      line within 3, and put anything else in the body as `path:line: text`.
+
+      Give him the `/pull/<n>/files` links, not the review anchors: a pending review's
+      anchor does not open for anyone.
+
+      ## 5. Voice
+
+      Write like Zeek's own edits, not like a reviewer bot:
+
+      - lowercase, short, one or two sentences a comment
+      - questions over orders: "think we're missing...", "do we want to...",
+        "might wanna...", "any way to recover if...", "will discord always give us..."
+      - point at the problem and the obvious fix, no implementation essay, no function
+        name lists unless the name is the fix
+      - the review body is one friendly line plus what's blocking, e.g. "couple things
+        blocking this atm but overall really sick!"
+      - when the flow matters, lay it out in a few short numbered steps
+
+      ## 6. Prune
+
+      Keep about three or four comments a PR: blockers, security holes, things that break
+      a deploy or apply, real user-facing bugs. Drop nits about docs, registers, comment
+      wording, style, and unlikely edge cases unless he asks for everything. Mention in
+      chat what was dropped, in one line.
+
+      ## 7. Redrafting
+
+      Before rewriting drafts, read their current state (`.../reviews/<id>` and
+      `.../reviews/<id>/comments`). A review he already submitted is his: leave it, and
+      learn his voice from what he changed. Delete and recreate only reviews still
+      PENDING. If he cut a comment that was a real blocker, tell him in one line instead
+      of putting it back.
+
+      When he asks for "clipboard", put just the comment text on it with `pbcopy`.
     '';
+
+    # Phased builds: agree each phase's plan in code, build it uncommitted, then walk
+    # the user through it in their own open Neovim, one view at a time.
+    home.file.".claude/skills/build-walkthrough/SKILL.md".source = ./skills/build-walkthrough/SKILL.md;
+
+    # Find the Neovim open in a repo and its Rex pane (or open one in the current tab),
+    # so an agent can drive it over its socket. The folder carries find.sh.
+    home.file.".claude/skills/nvim-find".source = ./skills/nvim-find;
 
     # poi (configs/poi): Jev-ranked points of interest in a code base or a diff.
     home.file.".claude/skills/poi/SKILL.md".text = ''

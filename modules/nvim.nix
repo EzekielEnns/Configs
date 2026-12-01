@@ -70,6 +70,10 @@ in
     mdx-language-server
     pnpm
     terraform-ls
+    # protobuf (buf_ls + `buf format` in conform), Prisma schemas, GLSL shaders
+    pkgs-unstable.buf
+    pkgs-unstable.prisma-language-server
+    pkgs-unstable.glsl_analyzer
     nodePackages.prettier
     prettierd
     stylua

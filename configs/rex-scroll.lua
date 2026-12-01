@@ -1,6 +1,7 @@
--- One scroll mode for every pane (configs/rex.nix). A shell jumps between
--- prompts; a full-screen program such as Claude Code or nvim, which has no
--- prompts and no scrollback, gets Page Up / Page Down instead.
+-- Copy mode for shells, scroll mode for full-screen programs (configs/rex.nix).
+-- Rex's copy mode walks a terminal's scrollback, which a full-screen program
+-- such as Claude Code or nvim doesn't have (it draws on the alternate
+-- screen), so those get Page Up / Page Down sent to the program instead.
 
 local terminal = "com.superlogical.terminal"
 
@@ -16,9 +17,23 @@ local function full_screen(block_id)
 end
 
 rex.action{
+  name = "copy_or_scroll",
+  title = "Copy or Scroll Mode",
+  description = "Copy mode in a shell, scroll mode (Page Up / Page Down) in a full-screen program",
+  keywords = "copy mode scroll scrollback tmux vi select yank",
+  run = function(ctx)
+    if ctx.block_id and full_screen(ctx.block_id) then
+      rex.client.queue("client.mode.enter", { name = "scroll" })
+    else
+      rex.client.queue("pane.copy_mode.enter")
+    end
+  end,
+}
+
+rex.action{
   name = "scroll_step",
   title = "Scroll Step",
-  description = "Previous or next prompt in a shell, Page Up or Page Down in a full-screen program",
+  description = "Page Up or Page Down: sent to a full-screen program, or scrolls a shell's scrollback",
   args = { direction = "string" },
   run = function(ctx, args)
     local up = args.direction == "up"
@@ -28,7 +43,8 @@ rex.action{
         data = up and "\27[5~" or "\27[6~",
       })
     else
-      rex.client.queue(up and "client.prompt.previous" or "client.prompt.next")
+      -- The program left the alternate screen while scroll mode was on
+      rex.client.queue(up and "client.scroll.page_up" or "client.scroll.page_down")
     end
   end,
 }

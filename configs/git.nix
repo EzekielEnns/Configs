@@ -32,7 +32,30 @@
             pull.rebase = true;
             rebase.autoStash = true;
             fetch.prune = true;
+
+            # difftastic: structural diffs (ignores reformatting, aligns by
+            # syntax). Opt-in only — plain `git diff` stays a normal patch,
+            # because agents and `git apply` read it.
+            #   git dft            working tree     git dlog   log -p with difft
+            #   git dshow <rev>    one commit       git difftool -t difftastic
+            alias.dft = "-c diff.external=difft diff";
+            alias.dshow = "-c diff.external=difft show --ext-diff";
+            alias.dlog = "-c diff.external=difft log -p --ext-diff";
+            difftool.difftastic.cmd = "difft \"$LOCAL\" \"$REMOTE\"";
+            difftool.prompt = false;
         };
+        };
+
+        home.packages = [ pkgs.difftastic ];
+
+        # lazygit (snacks' <leader>gg opens it). Diffs go through difftastic;
+        # `|` in lazygit cycles to the plain git pager.
+        programs.lazygit = {
+            enable = true;
+            settings.git.pagers = [
+                { externalDiffCommand = "difft --color=always"; }
+                { colorArg = "always"; }
+            ];
         };
     };
 }

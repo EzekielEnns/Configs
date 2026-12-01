@@ -35,6 +35,12 @@ return {
 				"c_sharp",
 				"tsx",
 				"sql",
+				"jsdoc",
+				"proto",
+				"prisma",
+				"glsl",
+				"toml",
+				"dockerfile",
 			})
 
 			vim.api.nvim_create_autocmd("FileType", {

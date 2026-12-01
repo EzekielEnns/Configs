@@ -59,8 +59,19 @@ return {
 			{ "<leader>gh", group = "hunk" },
 			{ "<leader>ghf", function() require("snacks").picker.git_diff() end, desc = "find hunk (diff picker)" },
 
-			--terminal
+			--terminal / tabs
+			{ "<leader>t", group = "terminal/tabs" },
 			{ "<leader>tt", function() require("snacks").terminal() end, desc = "toggle terminal" },
+			{ "<leader>t.", "<cmd>tabnew<cr>", desc = "new tab" },
+			{ "<leader>th", "<cmd>tabprevious<cr>", desc = "previous tab" },
+			{ "<leader>tl", "<cmd>tabnext<cr>", desc = "next tab" },
+			-- mirrors Rex: alt+. new, alt+h/l prev/next, alt+x close (configs/rex.nix)
+			{ "<leader>tx", "<cmd>tabclose<cr>", desc = "close tab" },
+
+			--tests (neotest.lua)
+			{ "<leader>T", group = "tests" },
+			{ "<leader>a", group = "agents/claude" },
+			{ "<leader>s", group = "search & replace" },
 
 			--go (go.nvim, only defined in go buffers)
 			{ "<leader>G", group = "go" },

@@ -100,7 +100,8 @@ return {
 			},
 		})
 
-		-- EFM for eslint
+		-- EFM for eslint (only where an eslint config exists) and `vp lint`
+		-- (Vite+ projects). Each tool runs only when its marker is found.
 		local eslint = {
 			lintCommand = "eslint_d -f visualstudio --stdin --stdin-filename ${INPUT}",
 			lintStdin = true,
@@ -108,17 +109,75 @@ return {
 			lintIgnoreExitCode = true,
 			formatCommand = "eslint_d --fix-to-stdout --stdin --stdin-filename ${INPUT}",
 			formatStdin = true,
+			requireMarker = true,
+			rootMarkers = {
+				"eslint.config.js",
+				"eslint.config.mjs",
+				"eslint.config.cjs",
+				"eslint.config.ts",
+				".eslintrc",
+				".eslintrc.js",
+				".eslintrc.cjs",
+				".eslintrc.json",
+			},
 		}
+		-- oxlint through `vp`, so the project's lint block in vite.config.ts
+		-- (JS plugins, custom rules) applies; `oxlint --lsp` alone ignores it.
+		-- Lints the saved file, so diagnostics refresh on open and on save.
+		-- The filename is left out of the formats: vp prints it relative to its
+		-- cwd, and efm assigns unnamed entries to the current buffer.
+		-- efm only matches plain file names as markers, so the marker is
+		-- vite.config.ts and the command itself skips projects that don't
+		-- install vite-plus (plain Vite repos keep eslint only).
+		local vp_lint = {
+			lintSource = "vp lint",
+			lintCommand = "test -x node_modules/.bin/vp && vp lint --format=unix ${INPUT}",
+			lintStdin = false,
+			lintAfterOpen = true,
+			lintOnSave = true,
+			lintIgnoreExitCode = true,
+			lintFormats = {
+				"%.%#:%l:%c: %m [%trror/%.%#]",
+				"%.%#:%l:%c: %m [%tarning/%.%#]",
+			},
+			requireMarker = true,
+			rootMarkers = { "vite.config.ts", "vite.config.js", "vite.config.mts" },
+		}
+		local js_linters = { eslint, vp_lint }
 
 		vim.lsp.config("efm", {
 			init_options = { documentFormatting = true, codeAction = true },
 			filetypes = { "javascript", "javascriptreact", "typescript", "typescriptreact" },
 			settings = {
 				languages = {
-					javascript = { eslint },
-					typescript = { eslint },
+					javascript = js_linters,
+					javascriptreact = js_linters,
+					typescript = js_linters,
+					typescriptreact = js_linters,
 				},
 			},
+		})
+
+		-- TypeScript 7 (native) serves LSP itself: `tsc --lsp --stdio`. Only for
+		-- buffers whose nearest node_modules/.bin/tsc is 7+ (see jsproject.lua);
+		-- everything else keeps typescript-tools. One server per project root,
+		-- run from the binary found next to the first file opened there.
+		local tsc_bins = {} ---@type table<string, string>
+		vim.lsp.config("tsc", {
+			cmd = function(dispatchers, config)
+				local bin = tsc_bins[(config or {}).root_dir] or "tsc"
+				return vim.lsp.rpc.start({ bin, "--lsp", "--stdio" }, dispatchers)
+			end,
+			root_dir = function(bufnr, on_dir)
+				local js = require("jsproject")
+				local bin = js.tsc7(bufnr)
+				local root = bin and js.root(bufnr)
+				if not root then
+					return
+				end
+				tsc_bins[root] = tsc_bins[root] or bin
+				on_dir(root)
+			end,
 		})
 		local home = vim.uv.os_homedir()
 		local roslyn = home
@@ -290,6 +349,10 @@ return {
 			"golangci_lint_ls",
 			"terraformls",
 			"efm",
+			"tsc",
+			"buf_ls",
+			"prismals",
+			"glsl_analyzer",
 			"lua_ls",
 			"rust_analyzer",
 			"cssls",

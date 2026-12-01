@@ -189,6 +189,7 @@ require("config.lazy")
 
 -- :Poi / :PoiFlow / :PoiLoad and <leader>i…: Jev's points of interest (lua/poi.lua, configs/poi).
 require("poi").setup()
+require("agents").setup()
 
 -- view_toggle: flip the current buffer between raw text and its rendered view,
 -- choosing the renderer from the filetype. csv/tsv start rendered (a raw CSV is

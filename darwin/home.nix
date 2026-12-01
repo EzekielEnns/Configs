@@ -86,6 +86,48 @@
         eval "$(direnv hook zsh)"
         eval "$(zoxide init zsh)"
         alias cd=z
+        # claude with extra working dirs picked by zoxide, one query per arg:
+        #   cz configs hc            -> claude --add-dir <configs> --add-dir <hc>
+        #   cz configs -- --resume   -> anything after -- goes to claude as-is
+        #   czi                      -> pick dirs interactively (tab to mark several)
+        cz() {
+          local -a dirs; local d
+          while (( $# )) && [[ $1 != -- ]]; do
+            d=$(zoxide query -- "$1") || { print -u2 "cz: no zoxide match for '$1'"; return 1; }
+            print -u2 "cz: + $d"
+            dirs+=(--add-dir "$d"); shift
+          done
+          [[ $1 == -- ]] && shift
+          claude "''${dirs[@]}" "$@"
+        }
+        czi() {
+          local -a dirs; local d
+          for d in "''${(@f)$(zoxide query -l | fzf -m --prompt='add-dir> ')}"; do
+            [[ -n $d ]] && dirs+=(--add-dir "$d")
+          done
+          claude "''${dirs[@]}" "$@"
+        }
+        # Claude joins the nvim in its own Rex window (tab) as its IDE, never one in
+        # another tab of the session:
+        # nvim's claudecode.lua writes its port to ~/.local/state/claude-ide/.
+        # Skipped when the port is already set (panes nvim opened itself) or no
+        # live nvim is registered; then Claude starts unpaired, as before.
+        claude() {
+          if [ -n "''${REX_BLOCK:-}" ] && [ -z "''${CLAUDE_CODE_SSE_PORT:-}" ]; then
+            local me id port dir="$HOME/.local/state/claude-ide"
+            me=$(rex whoami --json 2>/dev/null)
+            for id in $(print -r -- "$me" | ${pkgs.jq}/bin/jq -r '.window_id // empty'); do
+              port=$(cat "$dir/''${id//[^A-Za-z0-9-]/_}" 2>/dev/null)
+              if [ -n "$port" ] && [ -e "$HOME/.claude/ide/$port.lock" ]; then
+                CLAUDE_CODE_SSE_PORT=$port ENABLE_IDE_INTEGRATION=true command claude "$@"
+                return
+              fi
+            done
+          fi
+          command claude "$@"
+        }
+        # mid-session: `! zd hc` in Claude prints the line to paste
+        zd() { print -- "/add-dir $(zoxide query -- "$@")"; }
       '';
     };
     home.stateVersion = "23.11";

@@ -112,6 +112,7 @@ in
         rex.bind("alt+,", "pane.focus_previous")
         rex.bind("alt+s", "session.switch")
         -- Sessions on j/k, next to tabs on h/l
+        rex.bind("alt+shift+n", "session.new")
         rex.bind("alt+j", "session.next")
         rex.bind("alt+k", "session.previous")
 
@@ -136,14 +137,15 @@ in
         rex.bind("resize/enter", "client.mode.exit")
         rex.bind("resize/ctrl+s", "client.mode.exit")
 
-        -- Scroll mode, stand-in for tmux copy mode: alt+u or ctrl+a [, then k/j or
-        -- up/down. Shells jump between prompts (Rex has no line/page scroll
-        -- action yet); Claude Code, nvim and other full-screen programs get
-        -- Page Up / Page Down (rex-scroll.lua).
+        -- Copy mode, like tmux's: alt+u or ctrl+a [. A shell pane gets Rex's
+        -- own copy mode (keyboard select, search and yank through the
+        -- scrollback). Claude Code, nvim and other full-screen
+        -- programs keep no scrollback for it to walk, so they get scroll mode
+        -- instead: k/j send Page Up / Page Down to the program (rex-scroll.lua).
         dofile(os.getenv("HOME") .. "/.config/rex/scroll.lua")
         rex.mode("scroll", { exclusive = true })
-        rex.bind("ctrl+a>[", "client.mode.enter", { name = "scroll" })
-        rex.bind("alt+u", "client.mode.enter", { name = "scroll" })
+        rex.bind("ctrl+a>[", "copy_or_scroll")
+        rex.bind("alt+u", "copy_or_scroll")
         for _, k in ipairs({ "k", "up" }) do
           rex.bind("scroll/" .. k, "scroll_step", { direction = "up" })
         end
@@ -152,6 +154,20 @@ in
         end
         rex.bind("scroll/q", "client.mode.exit")
         rex.bind("scroll/enter", "client.mode.exit")
+
+        -- Floating panes: pull one out of the split, open a new one, or hide
+        -- every float (they stay running, as capsules in the window).
+        -- Note: alt+f takes the key from the shell's forward-word.
+        rex.bind("alt+f", "pane.float")
+        rex.bind("alt+shift+f", "pane.new_floating")
+        rex.bind("alt+g", "pane.minimize_all_floating")
+        rex.bind("alt+z", "pane.zoom")
+        rex.bind("alt+t", "pane.move_to_new_tab")
+        -- Snap over the left or right half of the tab; again to put it back
+        -- (rex-snap.lua)
+        dofile(os.getenv("HOME") .. "/.config/rex/snap.lua")
+        rex.bind("alt+shift+h", "snap_pane", { side = "left" })
+        rex.bind("alt+shift+l", "snap_pane", { side = "right" })
 
         -- Cmd+K is the session switcher by default; make it the palette
         rex.bind("cmd+k", "client.palette.toggle")
@@ -178,29 +194,16 @@ in
       fi
     '';
 
-    # Session save/restore, standing in for tmux-resurrect + continuum. The
-    # daemon restores whatever a server restart lost, then saves on every
-    # change to ~/.local/state/rex-resurrect/snapshot.json.
+    # The Rex server saves its sessions and restores them when it starts
+    # (with scrollback), and Program Resume relaunches Claude Code panes with
+    # their conversation. That replaced our autosave daemon. resurrect.lua stays
+    # for tmux-to-rex and for `rex-restore`, which rebuilds the sessions in our
+    # last snapshot (~/.local/state/rex-resurrect/snapshot.json), the bridge
+    # from a server that predates saving.
     xdg.configFile."rex/resurrect.lua".source = ./rex-resurrect.lua;
     xdg.configFile."rex/layout.lua".source = ./rex-layout.lua;
     xdg.configFile."rex/scroll.lua".source = ./rex-scroll.lua;
-
-    # Exits when the server goes away; launchd brings it back, and on a fresh
-    # server it restores. --autostart=false leaves starting the server to Rex.app.
-    launchd.agents.rex-resurrect = {
-      enable = true;
-      config = {
-        ProgramArguments = [
-          "${rexBin}/rex" "do" "--all" "--autostart=false"
-          "${config.xdg.configHome}/rex/resurrect.lua" "mode=daemon"
-        ];
-        RunAtLoad = true;
-        KeepAlive = true;
-        ThrottleInterval = 30;
-        StandardOutPath = "${config.home.homeDirectory}/Library/Logs/rex-resurrect.log";
-        StandardErrorPath = "${config.home.homeDirectory}/Library/Logs/rex-resurrect.log";
-      };
-    };
+    xdg.configFile."rex/snap.lua".source = ./rex-snap.lua;
 
     home.packages = [
       (pkgs.writeShellScriptBin "rex-restore" ''
