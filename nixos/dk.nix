@@ -314,7 +314,7 @@
         # The database and the scenario files are in /var/lib/sds.
         sds = {
           image = "sds:latest";
-          extraOptions = [ "--pull=never" ];
+          pull = "never";
           ports = [ "127.0.0.1:5180:5180" ];
           user = "1000:100"; # ezekiel, who owns /var/lib/sds
           volumes = [ "/var/lib/sds:/data" ];
