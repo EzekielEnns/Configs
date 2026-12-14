@@ -231,6 +231,9 @@
 
     #TODO move to harddrive
     systemd.tmpfiles.rules = [
+      # sds: the app's database and scenario files, owned by the user its container runs as.
+      "d /var/lib/sds                0750 ezekiel users - -"
+
       # top-level media dir + common subdirs (world-writable, setgid)
       "d /srv/media                 2777 root    media - -"
       "Z /srv/media                 2777 root    media - -"
@@ -305,8 +308,61 @@
           image = "ghcr.io/silverbulletmd/silverbullet:latest";
           volumes = [ "/var/lib/silver:/space" ];
         };
+        # sds (private practice app): its image is built on this machine from the private
+        # repo, never pulled (`docker build -t sds:latest .` in ~/Documents/repos/sds; see
+        # that repo's docs/deploy.md). On loopback; sds-https below puts it on the tailnet.
+        # The database and the scenario files are in /var/lib/sds.
+        sds = {
+          image = "sds:latest";
+          extraOptions = [ "--pull=never" ];
+          ports = [ "127.0.0.1:5180:5180" ];
+          user = "1000:100"; # ezekiel, who owns /var/lib/sds
+          volumes = [ "/var/lib/sds:/data" ];
+          environment = {
+            PORT = "5180";
+            # Scenarios come from OpenRouter; her live lines and the scoring are still stubs.
+            SCENARIO_WRITER = "openrouter";
+            BEAT_WRITER = "stub";
+            SCORER = "stub";
+          };
+          # Only the OpenRouter key, copied out of the AI stack's secrets by sds-key below.
+          environmentFiles = [ "/run/sds/key.env" ];
+        };
       };
     };
+
+    # sds gets one key, not the whole of /var/lib/ai-stack/secrets.env: this copies the
+    # OPENROUTER_API_KEY line into a root-only file under /run before the container starts.
+    systemd.services.sds-key = {
+      description = "Copy the OpenRouter key for sds";
+      before = [ "docker-sds.service" ];
+      requiredBy = [ "docker-sds.service" ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        RuntimeDirectory = "sds";
+        RuntimeDirectoryMode = "0700";
+        UMask = "0077";
+        ExecStart = "${pkgs.bash}/bin/sh -c '${pkgs.gnugrep}/bin/grep -m1 ^OPENROUTER_API_KEY= /var/lib/ai-stack/secrets.env > /run/sds/key.env'";
+      };
+    };
+    # https://desktop.<tailnet>:5180 on the tailnet only (same pattern as notes-model-https).
+    systemd.services.sds-https =
+      let tailscale = "${config.services.tailscale.package}/bin/tailscale";
+      in {
+        description = "Tailscale Serve HTTPS :5180 to sds";
+        after = [ "tailscaled.service" "docker-sds.service" ];
+        wants = [ "tailscaled.service" ];
+        wantedBy = [ "multi-user.target" ];
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          ExecStartPre = "${pkgs.bash}/bin/sh -c 'until ${tailscale} status >/dev/null 2>&1; do sleep 2; done'";
+          TimeoutStartSec = 300;
+          ExecStart = "${tailscale} serve --bg --https=5180 http://127.0.0.1:5180";
+          ExecStop = "${tailscale} serve --https=5180 off";
+        };
+      };
 
     services.nginx = {
       enable = true;
