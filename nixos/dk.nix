@@ -310,19 +310,27 @@
         };
         # sds (private practice app): its image is built on this machine from the private
         # repo, never pulled (`docker build -t sds:latest .` in ~/Documents/repos/sds; see
-        # that repo's docs/deploy.md). On loopback; sds-https below puts it on the tailnet.
-        # The database and the scenario files are in /var/lib/sds.
+        # that repo's docs/deploy.md). The database and the scenario files are in /var/lib/sds.
+        # It shares the host's network to reach llama-swap, which listens only on the
+        # Tailscale address and which the firewall hides from Docker's bridge; HOST keeps the
+        # app itself on loopback, and sds-https below puts it on the tailnet.
         sds = {
           image = "sds:latest";
           pull = "never";
-          ports = [ "127.0.0.1:5180:5180" ];
+          extraOptions = [ "--network=host" ];
           user = "1000:100"; # ezekiel, who owns /var/lib/sds
           volumes = [ "/var/lib/sds:/data" ];
           environment = {
+            HOST = "127.0.0.1";
             PORT = "5180";
-            # Scenarios come from OpenRouter; her live lines and the scoring are still stubs.
+            # Scenarios come from OpenRouter. Her live lines come from llama-swap: stock Gemma
+            # or the fine-tuned one, picked in the app's settings (ai-stack's sds-writer and
+            # sds-writer-tuned). Scoring is still a stub.
             SCENARIO_WRITER = "openrouter";
-            BEAT_WRITER = "stub";
+            BEAT_WRITER = "llama";
+            WRITER_BASE_URL = "http://${config.services.ai-stack.listenAddress}:${toString config.services.ai-stack.swapPort}/v1";
+            WRITER_MODEL_STOCK = "sds-writer";
+            WRITER_MODEL_TUNED = "sds-writer-tuned";
             SCORER = "stub";
           };
           # Only the OpenRouter key, copied out of the AI stack's secrets by sds-key below.
