@@ -206,7 +206,9 @@
     ];
 
     users.groups.media = { };
-    users.users.ezekiel.extraGroups = [ "media" ];
+    # ml-chan: lets ezekiel read the crawl in /var/lib/ml-chan (0750 ml-chan:ml-chan); the
+    # crawler still runs as its own locked-down user.
+    users.users.ezekiel.extraGroups = [ "media" "ml-chan" ];
     # Macbook key (public; safe to commit). Password SSH is off below, so this
     # (or Tailscale SSH) is the way in remotely.
     users.users.ezekiel.openssh.authorizedKeys.keys = [
@@ -408,6 +410,36 @@
           ExecStop = "${tailscale} serve --https=5180 off";
         };
       };
+
+    # Nightly copies of the sds and workout databases into ~/backups/<app>/, kept 30 days.
+    # sqlite3 .backup reads a consistent copy while the apps keep running (WAL included).
+    systemd.services.app-backups = {
+      description = "Back up the sds and workout databases";
+      serviceConfig = {
+        Type = "oneshot";
+        User = "ezekiel";
+        Group = "users";
+      };
+      path = [ pkgs.sqlite pkgs.coreutils pkgs.findutils pkgs.gnugrep ];
+      script = ''
+        set -eu
+        day=$(date +%F)
+        for app in sds workout; do
+          dir=/home/ezekiel/backups/$app
+          mkdir -p "$dir"
+          sqlite3 "/var/lib/$app/$app.db" ".backup '$dir/$app-$day.db'"
+          sqlite3 "$dir/$app-$day.db" "PRAGMA quick_check" | grep -qx ok
+          find "$dir" -name "$app-*.db" -mtime +30 -delete
+        done
+      '';
+    };
+    systemd.timers.app-backups = {
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnCalendar = "*-*-* 03:30:00";
+        Persistent = true; # catch up after the machine was off at 03:30
+      };
+    };
 
     # https://desktop.<tailnet>:5192 on the tailnet only, like sds-https.
     systemd.services.workout-https =
