@@ -332,7 +332,8 @@
     };
 
     # sds gets one key, not the whole of /var/lib/ai-stack/secrets.env: this copies the
-    # OPENROUTER_API_KEY line into a root-only file under /run before the container starts.
+    # OPENROUTER_API_KEY line into a file under /run before the container starts. The file is
+    # ezekiel's, so a one-off `docker run --env-file` (a scenario batch) can read it too.
     systemd.services.sds-key = {
       description = "Copy the OpenRouter key for sds";
       before = [ "docker-sds.service" ];
@@ -343,9 +344,22 @@
         RuntimeDirectory = "sds";
         RuntimeDirectoryMode = "0700";
         UMask = "0077";
-        ExecStart = "${pkgs.bash}/bin/sh -c '${pkgs.gnugrep}/bin/grep -m1 ^OPENROUTER_API_KEY= /var/lib/ai-stack/secrets.env > /run/sds/key.env'";
+        ExecStart = "${pkgs.bash}/bin/sh -c '${pkgs.gnugrep}/bin/grep -m1 ^OPENROUTER_API_KEY= /var/lib/ai-stack/secrets.env > /run/sds/key.env && ${pkgs.coreutils}/bin/chown ezekiel /run/sds /run/sds/key.env'";
       };
     };
+    # Updating sds is `docker build` then a restart of its one unit; let ezekiel do that
+    # restart without a password. Nothing else is covered.
+    security.sudo.extraRules = [
+      {
+        users = [ "ezekiel" ];
+        commands = [
+          {
+            command = "/run/current-system/sw/bin/systemctl restart docker-sds";
+            options = [ "NOPASSWD" ];
+          }
+        ];
+      }
+    ];
     # https://desktop.<tailnet>:5180 on the tailnet only (same pattern as notes-model-https).
     systemd.services.sds-https =
       let tailscale = "${config.services.tailscale.package}/bin/tailscale";
