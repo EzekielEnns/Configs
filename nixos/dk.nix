@@ -233,6 +233,8 @@
     systemd.tmpfiles.rules = [
       # sds: the app's database and scenario files, owned by the user its container runs as.
       "d /var/lib/sds                0750 ezekiel users - -"
+      # workout: the app's database and its cache of exercise pictures.
+      "d /var/lib/workout            0750 ezekiel users - -"
 
       # top-level media dir + common subdirs (world-writable, setgid)
       "d /srv/media                 2777 root    media - -"
@@ -336,6 +338,23 @@
           # Only the OpenRouter key, copied out of the AI stack's secrets by sds-key below.
           environmentFiles = [ "/run/sds/key.env" ];
         };
+        # workout (private training app): built on this machine like sds
+        # (`docker build -t workout:latest .` in ~/Documents/repos/workout; see its
+        # docs/deploy.md). No secrets. Loopback only; workout-https below puts it on the
+        # tailnet. Port 5192 because Archnemesis has 5190.
+        workout = {
+          image = "workout:latest";
+          pull = "never";
+          ports = [ "127.0.0.1:5192:5192" ];
+          user = "1000:100"; # ezekiel, who owns /var/lib/workout
+          volumes = [ "/var/lib/workout:/data" ];
+          environment = {
+            PORT = "5192";
+            HOST = "0.0.0.0";
+            # The week starts on Monday in this zone.
+            TZ = "Canada/Mountain";
+          };
+        };
       };
     };
 
@@ -365,6 +384,10 @@
             command = "/run/current-system/sw/bin/systemctl restart docker-sds";
             options = [ "NOPASSWD" ];
           }
+          {
+            command = "/run/current-system/sw/bin/systemctl restart docker-workout";
+            options = [ "NOPASSWD" ];
+          }
         ];
       }
     ];
@@ -383,6 +406,24 @@
           TimeoutStartSec = 300;
           ExecStart = "${tailscale} serve --bg --https=5180 http://127.0.0.1:5180";
           ExecStop = "${tailscale} serve --https=5180 off";
+        };
+      };
+
+    # https://desktop.<tailnet>:5192 on the tailnet only, like sds-https.
+    systemd.services.workout-https =
+      let tailscale = "${config.services.tailscale.package}/bin/tailscale";
+      in {
+        description = "Tailscale Serve HTTPS :5192 to workout";
+        after = [ "tailscaled.service" "docker-workout.service" ];
+        wants = [ "tailscaled.service" ];
+        wantedBy = [ "multi-user.target" ];
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          ExecStartPre = "${pkgs.bash}/bin/sh -c 'until ${tailscale} status >/dev/null 2>&1; do sleep 2; done'";
+          TimeoutStartSec = 300;
+          ExecStart = "${tailscale} serve --bg --https=5192 http://127.0.0.1:5192";
+          ExecStop = "${tailscale} serve --https=5192 off";
         };
       };
 
