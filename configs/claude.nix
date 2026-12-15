@@ -156,6 +156,15 @@ in
         # "I have seen this dialog" flags — pinned so they stay dismissed.
         skipAutoPermissionPrompt = true;
         skipWorkflowUsageWarning = true;
+
+        # VerifyYou's skills marketplace. Pinned to a branch while its plugin
+        # is in review (toolbench PR #21); drop `ref` once that merges to main.
+        extraKnownMarketplaces.verifyyou.source = {
+          source = "github";
+          repo = "VerifyYou/toolbench";
+          ref = "zeek/design-drafts";
+        };
+        enabledPlugins."design-drafts@verifyyou" = true;
       };
     };
 
