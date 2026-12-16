@@ -3,7 +3,9 @@
  *   gateway:<tool>  LiteLLM's /v1/search/<tool> on the desktop (Brave, SearXNG, ...); API
  *                   keys stay in the desktop's secrets.env, never on this machine
  *   searxng         SearXNG directly, with its engines pinned (Yahoo answers from a home IP)
- * The order comes from ~/.pi/searxng.json `searchChain`.
+ *   brave           Brave's API directly with $BRAVE_SEARCH_API_KEY: a project's own key, for
+ *                   work that shouldn't go through the desktop (pi-sandbox passes it in)
+ * The order comes from $PI_SEARCH_CHAIN (comma-separated) or ~/.pi/searxng.json `searchChain`.
  */
 import { runStep } from "./step.js";
 
@@ -44,6 +46,25 @@ async function gateway(cfg: SearchConfig, tool: string, query: string, max: numb
 	}));
 }
 
+async function brave(query: string, max: number, signal: AbortSignal): Promise<Result[]> {
+	const key = process.env.BRAVE_SEARCH_API_KEY;
+	if (!key) throw new Error("no BRAVE_SEARCH_API_KEY");
+	const url = new URL("https://api.search.brave.com/res/v1/web/search");
+	url.searchParams.set("q", query);
+	url.searchParams.set("count", String(Math.min(max, 20)));
+	const res = await fetch(url, { signal, headers: { Accept: "application/json", "X-Subscription-Token": key } });
+	if (!res.ok) throw new Error(`Brave: HTTP ${res.status}`);
+	const data: any = await res.json();
+	const strip = (s: unknown) => clean(String(s ?? "").replace(/<[^>]+>/g, ""));
+	return (data.web?.results ?? []).slice(0, max).map((r: any) => ({
+		title: strip(r.title) || "Untitled",
+		url: String(r.url),
+		snippet: strip(r.description),
+		date: r.page_age ? String(r.page_age).slice(0, 10) : undefined,
+		source: "brave",
+	}));
+}
+
 async function searxng(cfg: SearchConfig, query: string, max: number, signal: AbortSignal): Promise<Result[]> {
 	const url = new URL(`${cfg.searxngUrl}/search`);
 	url.searchParams.set("q", query);
@@ -63,7 +84,8 @@ async function searxng(cfg: SearchConfig, query: string, max: number, signal: Ab
 
 /** First provider in the chain that returns results; [] if none do. */
 export async function search(cfg: SearchConfig, query: string, max = 8): Promise<Result[]> {
-	const chain = cfg.searchChain?.length ? cfg.searchChain : ["searxng"];
+	const env = (process.env.PI_SEARCH_CHAIN ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+	const chain = env.length ? env : cfg.searchChain?.length ? cfg.searchChain : ["searxng"];
 	for (const provider of chain) {
 		const results = await runStep(
 			`search:${provider}`,
@@ -71,7 +93,9 @@ export async function search(cfg: SearchConfig, query: string, max = 8): Promise
 			(signal) =>
 				provider.startsWith("gateway:")
 					? gateway(cfg, provider.slice(8), query, max, signal)
-					: searxng(cfg, query, max, signal),
+					: provider === "brave"
+						? brave(query, max, signal)
+						: searxng(cfg, query, max, signal),
 			() => [] as Result[],
 			(out) => ({ query, results: out.length }),
 		);

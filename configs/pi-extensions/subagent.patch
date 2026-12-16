@@ -67,7 +67,7 @@ diff -ru a/index.ts b/index.ts
 +const HOSTED = new RegExp(process.env.PI_DELEGATE_MODELS ?? "^(cloud-|planner)");
 +const MAX_PER_PROMPT_HOSTED = Number(process.env.PI_SUBAGENT_MAX_PER_PROMPT_HOSTED) || 24;
 +let perPromptLimit = MAX_PER_PROMPT;
-+const SESSIONS_DIR = path.join(os.homedir(), ".pi", "agent", "subagent-sessions");
++const SESSIONS_DIR = path.join(process.env.PI_CODING_AGENT_DIR ?? path.join(os.homedir(), ".pi", "agent"), "subagent-sessions"); // pis: the job's own agent folder
 +
 +// Briefs name a notes file as the deliverable (/orchestrate). Small models sometimes say
 +// they wrote it without calling write; if it's missing after the run, save the final reply
@@ -180,9 +180,9 @@ diff -ru a/index.ts b/index.ts
 +			: ["--mode", "json", "-p", "--session-dir", SESSIONS_DIR];
  	const inheritsDispatchConfig = !agent.model;
 -	const model = agent.model ?? dispatchDefaults.model;
-+	// PI_WORKER_MODEL (e.g. desktop/bolt) takes the place of desktop/flint in every agent that
-+	// names it, to try research workers on another local model; flint-careful agents stay.
-+	const named = agent.model === "desktop/flint" && process.env.PI_WORKER_MODEL ? process.env.PI_WORKER_MODEL : agent.model;
++	// Model swaps for every agent that names the local model (another local model to try, or Vertex in rnd): PI_WORKER_MODEL for desktop/flint, PI_CAREFUL_MODEL for desktop/flint-careful, PI_FAST_MODEL for desktop/agents-a1-4b.
++	const swap: Record<string, string | undefined> = { "desktop/flint": process.env.PI_WORKER_MODEL, "desktop/flint-careful": process.env.PI_CAREFUL_MODEL, "desktop/agents-a1-4b": process.env.PI_FAST_MODEL };
++	const named = (agent.model && swap[agent.model]) || agent.model;
 +	const model = named ?? dispatchDefaults.model;
  	if (model) args.push("--model", model);
 -	if (inheritsDispatchConfig && dispatchDefaults.thinkingLevel) {

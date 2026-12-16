@@ -9,8 +9,8 @@
  * write JOB/.sandbox/jev-check.json and show any warning. Jev never sees tool output.
  *
  * On or off, first match wins: PI_JEV_CHECK=1|0 for one run; `/jev-check on|off` for this
- * project (kept in JOB/.sandbox/jev-check.mode); otherwise on for the small profile (local
- * models game tests more) and off for frontier models.
+ * project (kept in JOB/.sandbox/jev-check.mode); otherwise on: frontier runs too, since
+ * hosted models now do the real coding work.
  */
 import { execFile } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -34,7 +34,7 @@ function enabled(): boolean {
 		const m = readFileSync(MODE_FILE, "utf8").trim();
 		if (m === "on" || m === "off") return m === "on";
 	} catch {}
-	return process.env.PI_SANDBOX_PROFILE === "small";
+	return true;
 }
 
 interface Result {

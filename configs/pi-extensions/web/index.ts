@@ -101,7 +101,16 @@ function isPrivate(ip: string): boolean {
 async function assertPublic(url: URL) {
 	if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error(`Only http(s) URLs: ${url.protocol}`);
 	const host = url.hostname.replace(/^\[|\]$/g, "");
-	const addrs = isIP(host) ? [{ address: host }] : await lookup(host, { all: true });
+	let addrs: { address: string }[];
+	try {
+		addrs = isIP(host) ? [{ address: host }] : await lookup(host, { all: true });
+	} catch (e) {
+		// In pis, Seatbelt blocks local DNS: fetch goes through srt's proxy, which resolves the
+		// name itself and refuses loopback, link-local, metadata and private addresses.
+		const code = (e as NodeJS.ErrnoException).code;
+		if (process.env.PI_SANDBOX_JOB && (code === "ENOTFOUND" || code === "EAI_AGAIN")) return;
+		throw e;
+	}
 	if (!addrs.length || addrs.some((a) => isPrivate(a.address))) throw new Error(`Refusing non-public address: ${url.hostname}`);
 }
 

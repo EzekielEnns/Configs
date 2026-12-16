@@ -14,6 +14,7 @@
  */
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, extname, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
@@ -67,7 +68,8 @@ export default function (pi: ExtensionAPI) {
 	if (!ON) return;
 	pi.on("tool_result", async (event, ctx) => {
 		if ((event.toolName !== "write" && event.toolName !== "edit") || event.isError) return;
-		const file = resolve(ctx.cwd, String(event.input.path ?? ""));
+		// The model often writes "~/…"; Pi's tools expand it, resolve() alone doesn't.
+		const file = resolve(ctx.cwd, String(event.input.path ?? "").replace(/^~(?=\/|$)/, homedir()));
 		const result = await check(file, ctx.cwd);
 		if (!result) return;
 		const { name, errors } = result;

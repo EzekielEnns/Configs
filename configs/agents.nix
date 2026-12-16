@@ -29,8 +29,9 @@ let
     # and 64k like DeepSeek, so Pi compacts before a run's history gets long and costly.
     # Every cloud model goes only to zero-data-retention hosts (nixos/dk.nix). The "-retain"
     # twins skip that for personal projects: cheaper, but the host may keep prompts a while.
-    { id = "cloud-deepseek-pro"; name = "DeepSeek V4 Pro $$ ~$1.63 ($1.30 in / $2.60 out)"; contextWindow = 409600; maxTokens = 65536; }
-    { id = "cloud-deepseek-pro-retain"; name = "DeepSeek V4 Pro, keeps data $$ ~$1.10 ($0.88 in / $1.77 out)"; contextWindow = 409600; maxTokens = 65536; }
+    { id = "cloud-deepseek-pro"; name = "DeepSeek V4 Pro 0813 $$ ~$1.30 ($1.04 in / $2.08 out)"; contextWindow = 409600; maxTokens = 65536; }
+    { id = "cloud-deepseek-pro-retain"; name = "DeepSeek V4 Pro 0813, keeps data $$ ~$1.30 ($1.04 in / $2.08 out)"; contextWindow = 409600; maxTokens = 65536; }
+    { id = "cloud-kimi"; name = "Kimi K3.1 Pro $$ ~$2.00 ($1 in / $5 out)"; contextWindow = 409600; maxTokens = 65536; }
     { id = "cloud-grok"; name = "Grok 4.20 $$ ~$1.56 ($1.25 in / $2.50 out)"; contextWindow = 409600; maxTokens = 65536; }
     { id = "cloud-gemini-flash"; name = "Gemini 3.8 Flash $$ ~$1.65 ($0.83 in / $4.13 out)"; contextWindow = 409600; maxTokens = 65536; }
     { id = "cloud-gpt"; name = "GPT-6.1 Terra $$ ~$2.40 ($1.20 in / $6.00 out)"; contextWindow = 409600; maxTokens = 65536; }
@@ -250,10 +251,13 @@ let
     ".pi/agent/extensions/research.ts".source = ./pi-extensions/research.ts;
     # Auto-mode-style review of each command, only under pi-sandbox (PI_GUARD=1).
     ".pi/agent/extensions/guard.ts".source = ./pi-extensions/guard.ts;
-    # After each pis run: Jev and plain rules on the run's changes (on for the small profile;
+    # Vertex AI's open models under pis, opt-in per job (see pi-sandbox.mjs, VERTEX_*).
+    ".pi/agent/extensions/vertex.ts".source = ./pi-extensions/vertex.ts;
+    # After each pis run: Jev and plain rules on the run's changes (on by default;
     # PI_JEV_CHECK=1|0 or /jev-check on|off per project).
     ".pi/agent/extensions/jev-check.ts".source = ./pi-extensions/jev-check.ts;
     ".pi/agent/extensions/links.ts".source = ./pi-extensions/links.ts; # nvim-open:// code links in Rex
+    ".pi/agent/extensions/clipboard.ts".source = ./pi-extensions/clipboard.ts; # copy via OSC 52 (pbcopy is blocked in pis)
     # `poi` tool (frontier models only): Jev-ranked path:line hits for a question about the code.
     ".pi/agent/extensions/poi.ts".source = ./pi-extensions/poi.ts;
     # Web search through the desktop's SearXNG, and page fetch (like Claude's WebFetch).
@@ -298,7 +302,13 @@ let
           })
         ] else lib.optional (m.contextWindow > compactAt + 16384)
           (lib.nameValuePair "desktop/${m.id}" { reserveTokens = m.contextWindow - compactAt; }))
-      models);
+      models)
+    # The same rule for Vertex's open models under pis (pi-extensions/vertex.ts tells Pi 400k):
+    # GLM-5.2 ($1.40 in) at 150k, DeepSeek V4.1 Flash ($0.30 in) at 200k.
+    // {
+      "vertex/zai-org/glm-5.2-maas".reserveTokens = 409600 - 150000;
+      "vertex/deepseek-ai/deepseek-v4.1-flash-maas".reserveTokens = 409600 - 200000;
+    };
     hideThinkingBlock = true; # Ctrl+T shows it
     showHardwareCursor = true; # Pi's drawn cursor looked squished
     editorPaddingX = 1;

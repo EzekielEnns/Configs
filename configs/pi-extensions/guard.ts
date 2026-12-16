@@ -11,9 +11,10 @@
  * binary under decomp, say) must not be able to talk it into anything. If Jev can't be
  * reached, risky-looking commands are blocked and the rest pass.
  *
- * Outside the sandbox it is a tripwire instead: the frontier models in FRONTIER (Claude and the cheaper candidates) get no shell
- * at all unless PI_UNSANDBOXED=1, so one can't end up with a free hand on the real home folder
- * by forgetting `pis`. DeepSeek isn't on the list: it runs pi-orch from ~/pi-eval, which the
+ * Outside the sandbox it is a tripwire instead: the frontier models in FRONTIER (Claude and the
+ * cheaper candidates), and every model not served by the desktop gateway (Vertex, a built-in
+ * provider), get no shell at all unless PI_UNSANDBOXED=1, so one can't end up with a free hand
+ * on the real home folder by forgetting `pis`. DeepSeek isn't on the list: it runs pi-orch from ~/pi-eval, which the
  * sandbox can't read.
  *
  * A block steers the model to another way. 3 blocks in a row or 20 in a run stop the run (with
@@ -28,7 +29,7 @@ const JOB = process.env.PI_SANDBOX_JOB ?? process.cwd();
 const JEV_URL = process.env.PI_GUARD_JEV_URL ?? "http://desktop:4000/openrouter/decisions";
 const JEV_MODEL = process.env.PI_GUARD_JEV_MODEL ?? "typesafe/jev-1.14";
 const LOG = join(JOB, ".sandbox", "guard.log");
-const FRONTIER = /^cloud-(opus|sonnet|haiku|deepseek-pro|grok|gpt|gemini-flash)(-retain)?$/;
+const FRONTIER = /^cloud-(opus|sonnet|haiku|deepseek-pro|kimi|grok|gpt|gemini-flash)(-retain)?$/;
 
 // Every segment of the command starts with one of these and has no write redirection.
 const READ_ONLY =
@@ -99,7 +100,9 @@ export default function (pi: ExtensionAPI) {
 	if (!ON) {
 		if (process.env.PI_UNSANDBOXED === "1") return;
 		pi.on("tool_call", async (event, ctx) => {
-			if (event.toolName !== "bash" || !FRONTIER.test(ctx.model?.id ?? "")) return;
+			if (event.toolName !== "bash") return;
+			const provider = ctx.model?.provider;
+			if (!FRONTIER.test(ctx.model?.id ?? "") && (!provider || provider === "desktop")) return;
 			return {
 				block: true,
 				reason:

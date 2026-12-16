@@ -125,17 +125,21 @@ for (const [name, target] of Object.entries(links)) {
 rmSync(join(agentDir, "mcp.json"), { force: true });
 // Settings: the global ones, refreshed every run so config changes reach old jobs, plus this
 // job's model: a pick made with /model or Ctrl+P is remembered here. Frontier runs start on
-// the cheapest hosted model (PI_SANDBOX_MODEL to change it) instead of the global Flint.
+// V4 Pro (PI_SANDBOX_MODEL to change it) instead of the global Flint.
 const settingsFile = join(agentDir, "settings.json");
 const readJson = (f) => { try { return JSON.parse(readFileSync(f, "utf8")); } catch { return {}; } };
 const saved = readJson(settingsFile);
 const settings = { ...readJson(join(piHome, "settings.json")) };
-if (saved.defaultModel && !(saved.defaultModel === "flint" && !small)) {
+// PI_SANDBOX_MODEL, when set (a folder's .envrc, say), beats the model this job last used.
+if (saved.defaultModel && !(saved.defaultModel === "flint" && !small) && !process.env.PI_SANDBOX_MODEL) {
 	settings.defaultProvider = saved.defaultProvider ?? "desktop";
 	settings.defaultModel = saved.defaultModel;
 } else if (!small) {
-	settings.defaultProvider = "desktop";
-	settings.defaultModel = process.env.PI_SANDBOX_MODEL ?? "cloud-deepseek";
+	// PI_SANDBOX_MODEL: a desktop model ("cloud-kimi") or provider/model ("vertex/deepseek-ai/...").
+	const want = process.env.PI_SANDBOX_MODEL ?? "cloud-deepseek-pro";
+	const cut = want.indexOf("/");
+	settings.defaultProvider = cut > 0 ? want.slice(0, cut) : "desktop";
+	settings.defaultModel = cut > 0 ? want.slice(cut + 1) : want;
 }
 // Frontier models also get Pi's ripgrep-backed grep and find tools: they skip .gitignore'd
 // files and cap output, so one search can't flood the context. Small models stay lean.
@@ -165,6 +169,28 @@ const projectKey = (dir) => {
 const memory = join(HOME, ".pi/memory/projects", projectKey(job));
 mkdirSync(memory, { recursive: true });
 
+// Extra folders the agent may read but not write: PI_SANDBOX_READ=dir1:dir2, e.g. another repo
+// to plan against. Secret-looking files in them (.env*, *.pem, *.key, .secrets, credentials*)
+// stay unreadable; node_modules and .git aren't searched.
+const extraRead = (process.env.PI_SANDBOX_READ ?? "").split(":").filter(Boolean)
+	.map((d) => resolve(d.replace(/^~(?=\/|$)/, HOME)))
+	.filter((d) => existsSync(d) && statSync(d).isDirectory());
+const SECRET = /^(\.env(\..+)?|.+\.pem|.+\.key|\.secrets|credentials.*)$/;
+const hidden = [];
+const walk = (dir, depth) => {
+	if (depth > 8) return;
+	let entries = [];
+	try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+	for (const e of entries) {
+		if (e.name === "node_modules" || e.name === ".git") continue;
+		const p = join(dir, e.name);
+		if (SECRET.test(e.name) && !e.name.endsWith(".example")) hidden.push(p);
+		else if (e.isDirectory()) walk(p, depth + 1);
+	}
+};
+for (const d of extraRead) walk(d, 0);
+if (extraRead.length) console.error(`pi-sandbox: also readable: ${extraRead.join(", ")} (${hidden.length} secret files hidden)`);
+
 const netLog = join(meta, "net.log");
 const config = {
 	allowPty: true, // macOS: Pi's interactive screen needs raw mode on its terminal
@@ -182,9 +208,9 @@ const config = {
 		allowUnixSockets: [join(HOME, ".board")],
 	},
 	filesystem: {
-		denyRead: DENY_READ.map((p) => p.replace(/^~/, HOME)),
+		denyRead: [...DENY_READ.map((p) => p.replace(/^~/, HOME)), ...hidden],
 		// The checkpoint repo read-only: jev-check.ts diffs the job against it.
-		allowRead: [job, memory, checkpoints],
+		allowRead: [job, memory, checkpoints, ...extraRead],
 		allowWrite: [job, memory, join(HOME, ".board/pi"), join(HOME, ".board/hook.log")],
 		// The notes vault and its grants: read-only even for a job folder inside them.
 		denyWrite: notes ? [notes.VAULT, notes.STATE] : [],
@@ -197,6 +223,50 @@ const ask = async ({ host, port }) => {
 	appendFileSync(netLog, `${new Date().toISOString()} ${host}:${port}${ok ? "" : " refused"}\n`);
 	return ok;
 };
+
+// Vertex AI, opt-in: Google's hosted open models (DeepSeek, Kimi, GLM...) for a job whose data
+// has to stay in an organization's own Google Cloud project. Set these in the job's own
+// environment (a git-ignored .envrc there, say), never in this repo: VERTEX_SA, a service
+// account with only the Vertex AI User role; VERTEX_PROJECT; VERTEX_LOCATION (default global);
+// VERTEX_MODELS, comma-separated model ids. Outside the sandbox the launcher mints an hour-long
+// token for that service account with your gcloud login, and rewrites it every 30 minutes.
+// Inside, only that token file is visible (~/.config/gcloud stays unreadable), and
+// pi-extensions/vertex.ts picks it up. Never your own token: no service account, no Vertex.
+const vertexFile = join(meta, "vertex-token");
+const vertexLog = join(meta, "vertex.log");
+rmSync(vertexFile, { force: true });
+let vertexTimer = null;
+const vertexEnv = {};
+if (process.env.VERTEX_PROJECT || process.env.VERTEX_SA) {
+	const sa = process.env.VERTEX_SA ?? "";
+	const project = process.env.VERTEX_PROJECT ?? "";
+	if (!/^[\w-]+@[\w-]+\.iam\.gserviceaccount\.com$/.test(sa) || !/^[a-z][\w-]{4,29}$/.test(project)) {
+		console.error("pi-sandbox: Vertex needs VERTEX_PROJECT and VERTEX_SA (a service account); it's off for this run");
+	} else {
+		const mint = (loud) => {
+			const r = spawnSync("gcloud", ["auth", "print-access-token", `--impersonate-service-account=${sa}`], { encoding: "utf8" });
+			const token = r.status === 0 ? r.stdout.trim() : "";
+			if (/^[\w.-]+$/.test(token)) {
+				writeFileSync(vertexFile, `${token}\n`, { mode: 0o600 });
+				return true;
+			}
+			const why = `couldn't mint a Vertex token for ${sa}: ${String(r.stderr || r.error?.message || "").trim().split("\n").pop()}`;
+			// Mid-run, stderr would scribble over Pi's screen: the log instead.
+			if (loud) console.error(`pi-sandbox: ${why}`);
+			else appendFileSync(vertexLog, `${new Date().toISOString()} ${why}\n`);
+			return false;
+		};
+		if (mint(true)) {
+			vertexTimer = setInterval(() => mint(false), 30 * 60 * 1000);
+			Object.assign(vertexEnv, {
+				PI_VERTEX_TOKEN_FILE: vertexFile,
+				VERTEX_PROJECT: project,
+				VERTEX_LOCATION: process.env.VERTEX_LOCATION || "global",
+				VERTEX_MODELS: process.env.VERTEX_MODELS ?? "",
+			});
+		}
+	}
+}
 
 const env = {
 	HOME,
@@ -229,6 +299,8 @@ const env = {
 	...Object.fromEntries(["TERM_PROGRAM", "REX_SESSION", "REX_BLOCK"].filter((k) => process.env[k]).map((k) => [k, process.env[k]])),
 	PI_CODING_AGENT_DIR: agentDir,
 	PI_SANDBOX_JOB: job,
+	// Local DNS is blocked; Node's own fetch only uses srt's proxy (HTTPS_PROXY) with this on.
+	NODE_USE_ENV_PROXY: "1",
 	PI_SANDBOX_CHECKPOINT: checkpoints,
 	PI_SANDBOX_PROFILE: small ? "small" : "frontier",
 	...(process.env.PI_JEV_CHECK ? { PI_JEV_CHECK: process.env.PI_JEV_CHECK } : {}),
@@ -237,11 +309,21 @@ const env = {
 	// Where the notes vault and its state live, if not ~/Notes (configs/notes/core.mjs).
 	...Object.fromEntries(["NOTES_DIR", "NOTES_STATE", "NOTES_PROTECTED"].filter((k) => process.env[k]).map((k) => [k, process.env[k]])),
 	PI_GUARD: process.env.PI_GUARD ?? "1",
+	...vertexEnv,
+	// Web search with a project's own Brave key instead of the desktop's (pi-extensions/web).
+	...Object.fromEntries(["BRAVE_SEARCH_API_KEY", "PI_SEARCH_CHAIN"].filter((k) => process.env[k]).map((k) => [k, process.env[k]])),
+	// Sub-agent model swaps (pi-extensions/subagent.patch), e.g. to Vertex in a folder's .envrc.
+	...Object.fromEntries(["PI_WORKER_MODEL", "PI_CAREFUL_MODEL", "PI_FAST_MODEL"].filter((k) => process.env[k]).map((k) => [k, process.env[k]])),
 	...(process.env.PI_GUARD_JEV_URL ? { PI_GUARD_JEV_URL: process.env.PI_GUARD_JEV_URL } : {}),
 };
 
 const quote = (a) => (/^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replace(/'/g, `'\\''`)}'`);
 const argv = rest.length ? rest : ["pi"];
+// A provider an extension registers (vertex) isn't known yet when Pi reads its settings, so
+// such a default goes on the command line instead, which Pi resolves after extensions load.
+const wanted = process.env.PI_SANDBOX_MODEL ?? "";
+if (!small && /^(?!desktop\/)[\w-]+\//.test(wanted) && basename(argv[0]) === "pi" && !argv.some((a) => /^--model(=|$)/.test(a)))
+	argv.splice(1, 0, "--model", wanted);
 const command = argv.map(quote).join(" ");
 
 // Notes broker: only for Pi with its extensions on, where notes.ts reads the key at load and
@@ -333,6 +415,8 @@ const stop = (sig) => child.kill(sig);
 process.on("SIGINT", stop);
 process.on("SIGTERM", stop);
 child.on("exit", async (code, signal) => {
+	if (vertexTimer) clearInterval(vertexTimer);
+	rmSync(vertexFile, { force: true });
 	if (timer) {
 		clearInterval(timer);
 		serve();

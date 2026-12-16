@@ -112,20 +112,27 @@
             };
           };
           # Cheaper frontier candidates for agent work in pis (2026-10-29), ZDR hosts only.
-          # V4 Pro's ZDR hosts don't include usHosts' four: DeepInfra, Azure US and Crusoe.
+          # The plain deepseek-v4-pro slug is still the April build (0423); 0813 is the newer
+          # one. Its US ZDR hosts (2026-12-15): DeepInfra $1.04/$2.08, CoreWeave, Baseten.
           cloud-deepseek-pro = {
-            model = "openrouter/deepseek/deepseek-v4-pro";
+            model = "openrouter/deepseek/deepseek-v4-pro-0813";
             extra_body.provider = zdr // {
-              only = [ "deepinfra" "azure" "crusoe" ];
+              only = [ "deepinfra" "coreweave" "baseten" ];
               allow_fallbacks = false;
             };
+          };
+          # The strongest Chinese agentic coder (2026-12): Kimi K3.1 Pro, ~2x V4 Pro's output
+          # price. US ZDR hosts: Fireworks $1/$5 (cheapest), DeepInfra, Together, Baseten.
+          cloud-kimi = {
+            model = "openrouter/moonshotai/kimi-k3.1-pro";
+            extra_body.provider = usHosts;
           };
           # Personal-project twins of the two models ZDR makes pricier: no training on prompts,
           # but the host may keep them a while (abuse review). Not for work or red-team data.
           cloud-deepseek-pro-retain = {
-            model = "openrouter/deepseek/deepseek-v4-pro";
+            model = "openrouter/deepseek/deepseek-v4-pro-0813";
             # US hosts only: V4 Pro is also served from China (Baidu, Alibaba, SiliconFlow, StreamLake).
-            extra_body.provider = { data_collection = "deny"; only = [ "deepinfra" "crusoe" "azure" ]; allow_fallbacks = false; };
+            extra_body.provider = { data_collection = "deny"; only = [ "deepinfra" "coreweave" "baseten" ]; allow_fallbacks = false; };
           };
           cloud-gpt-retain = {
             model = "openrouter/openai/gpt-6.1-terra";
