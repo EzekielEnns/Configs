@@ -25,9 +25,10 @@
  * the home network. Files go to $PI_RESEARCH_DIR/pages when set, else $TMPDIR/pi-web
  * (swept after a day).
  */
-import { createHash } from "node:crypto";
+import { execFile } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
 import { lookup } from "node:dns/promises";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -48,6 +49,8 @@ const RUN_DIR = process.env.PI_RESEARCH_DIR;
 const PAGES = RUN_DIR ? join(RUN_DIR, "pages") : join(tmpdir(), "pi-web");
 const MAX_BYTES = 5 * 1024 * 1024;
 const TIMEOUT = 30_000;
+// poppler's pdftotext, put here by the Nix build (configs/agents.nix).
+const PDFTOTEXT = process.env.PI_PDFTOTEXT ?? "@PDFTOTEXT@";
 const DAY = 24 * 60 * 60 * 1000;
 const turndown = new TurndownService({ headingStyle: "atx", codeBlockStyle: "fenced" });
 // dig's reader: one chat call per page through the gateway, at most READER_SLOTS at once
@@ -165,20 +168,49 @@ async function getPage(target: string, hops = 0): Promise<{ title: string; body:
 		if (!res.ok) throw new Error(`HTTP ${res.status}`);
 		if (Number(res.headers.get("content-length")) > MAX_BYTES) throw new Error("Too large (> 5 MB)");
 		const type = res.headers.get("content-type") ?? "";
-		if (type.includes("pdf")) throw new Error("PDF pages aren't supported yet; look for an HTML version");
-		const raw = await res.text();
-		if (raw.length > MAX_BYTES) throw new Error("Too large (> 5 MB)");
-		if (!type.includes("html")) {
-			const md = /\.(md|markdown|mdx)$/i.test(url.pathname);
-			return { title: url.pathname.split("/").pop() || url.hostname, body: raw, markdown: md };
+		if (type.includes("pdf") || /\.pdf$/i.test(url.pathname)) {
+			const bytes = Buffer.from(await res.arrayBuffer());
+			if (bytes.length > MAX_BYTES) throw new Error("Too large (> 5 MB)");
+			if (bytes.subarray(0, 5).toString() === "%PDF-") return pdfPage(bytes, url);
+			if (type.includes("pdf")) throw new Error("Served as a PDF but isn't one");
+			return getPageBody(bytes.toString("utf8"), type, url);
 		}
-		const { document } = parseHTML(raw);
-		const article = new Readability(document).parse();
-		if (!article?.content) throw new Error("Could not extract the page's text");
-		return { title: article.title || url.hostname, body: turndown.turndown(article.content), markdown: true };
+		return getPageBody(await res.text(), type, url);
 	} finally {
 		clearTimeout(timer);
 	}
+}
+
+/** A PDF's text by pdftotext, one "## Page N" heading per page so the outline can jump. */
+async function pdfPage(bytes: Buffer, url: URL): Promise<{ title: string; body: string; markdown: boolean }> {
+	const file = join(tmpdir(), `pi-pdf-${randomUUID()}.pdf`);
+	writeFileSync(file, bytes, { mode: 0o600 });
+	try {
+		const text = await new Promise<string>((done, fail) =>
+			execFile(PDFTOTEXT, ["-enc", "UTF-8", file, "-"], { timeout: TIMEOUT, maxBuffer: 32 << 20 }, (err, out) =>
+				err ? fail(new Error(`pdftotext failed: ${err.message.split("\n")[0]}`)) : done(out),
+			),
+		);
+		const pages = text.split("\f").map((p) => p.trim());
+		if (!pages.some(Boolean)) throw new Error("This PDF has no text layer (scanned images); look for an HTML version");
+		const body = pages.map((p, i) => (p ? `## Page ${i + 1}\n\n${p}` : "")).filter(Boolean).join("\n\n");
+		const title = pages.find(Boolean)!.split("\n").find((l) => l.trim())!.trim().slice(0, 120);
+		return { title: title || url.pathname.split("/").pop() || url.hostname, body, markdown: true };
+	} finally {
+		unlinkSync(file);
+	}
+}
+
+function getPageBody(raw: string, type: string, url: URL): { title: string; body: string; markdown: boolean } {
+	if (raw.length > MAX_BYTES) throw new Error("Too large (> 5 MB)");
+	if (!type.includes("html")) {
+		const md = /\.(md|markdown|mdx)$/i.test(url.pathname);
+		return { title: url.pathname.split("/").pop() || url.hostname, body: raw, markdown: md };
+	}
+	const { document } = parseHTML(raw);
+	const article = new Readability(document).parse();
+	if (!article?.content) throw new Error("Could not extract the page's text");
+	return { title: article.title || url.hostname, body: turndown.turndown(article.content), markdown: true };
 }
 
 interface Saved {

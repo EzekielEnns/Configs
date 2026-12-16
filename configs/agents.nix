@@ -168,7 +168,11 @@ let
   # (pi-extensions/web): pages are saved to files and the model gets an outline + path to
   # grep, instead of 30k chars inline; GitHub links fetch raw files instead of cloning.
   piSearxng = (pkgs.callPackage ./pi-searxng { }).overrideAttrs (old: {
-    postPatch = old.postPatch + "\ncp ${./pi-extensions/web/index.ts} index.ts";
+    # PDFs: poppler's pdftotext (fetch_content gives one "## Page N" heading per page).
+    postPatch = old.postPatch + "\n" + ''
+      cp ${./pi-extensions/web/index.ts} index.ts
+      substituteInPlace index.ts --replace-fail @PDFTOTEXT@ ${pkgs.poppler-utils}/bin/pdftotext
+    '';
     # Not in the package's `files` list, so npm's install would leave it out.
     postInstall = "cp -r ${./pi-extensions/web/steps} $out/lib/node_modules/pi-searxng/steps";
   });
