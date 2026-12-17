@@ -4,7 +4,7 @@
 # with `opencode auth login openrouter --method key` and picked with `opencode auth switch
 # openrouter <label>` (one personal, one for work). OpenCode keeps them in its own database
 # (~/.local/share/opencode/opencode.db), never in this repo or the Nix store.
-{ ... }:
+{ pkgs, ... }:
 let
   deepseek = "deepseek/deepseek-v4.1-flash-1214";
 
@@ -31,13 +31,30 @@ in
       update = "disable";
       # Exa answers without a key. With no provider set, websearch stops to ask for one.
       websearch.provider = "exa";
+      # Compact automatically (in the background, before it's needed) once a session is
+      # within 20% of the model's window: about 800k tokens on DeepSeek's 1M.
+      compaction = {
+        auto = true;
+        buffer = "20%";
+      };
       providers.openrouter.models.${deepseek} = {
         name = "DeepSeek V4.1 Flash 1214 (US, ZDR)";
-        # 1M on OpenRouter; told 400k so it compacts before long-context quality drops
-        # (same as Pi's cloud-deepseek in configs/agents.nix).
-        limit = { context = 409600; output = 32768; };
-        body.provider = usHosts;
+        # DeepSeek's model card (huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214,
+        # checked 2026-12-17): 1M context, max_tokens of at least 256K (thinking runs long),
+        # temperature 1.0 and top_p 1.0. All four hosts allow 256K out.
+        limit = { context = 1048576; output = 262144; };
+        body = {
+          provider = usHosts;
+          temperature = 1.0;
+          top_p = 1.0;
+        };
       };
     };
   };
+
+  # `oc-usage [DAYS]`: the active key's spend and limit, the account's balance, and
+  # OpenCode's token, cache and cost totals (today by default).
+  home.packages = [
+    (pkgs.writeShellScriptBin "oc-usage" ''exec ${pkgs.python3}/bin/python3 -I ${./opencode/oc_usage.py} "$@"'')
+  ];
 }
