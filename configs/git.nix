@@ -2,8 +2,16 @@
 {
     options = {};
     config = {
+        # ~/.config/git/ignore was a hand-made file before Nix wrote it.
+        xdg.configFile."git/ignore".force = true;
         programs.git = {
         enable = true;
+        # Global ignores (~/.config/git/ignore): per-machine agent files that never belong in a
+        # repo. .opencode/opencode.json holds the project references oc-add-dir writes.
+        ignores = [
+            "**/.claude/settings.local.json"
+            "**/.opencode/opencode.json"
+        ];
         signing = {
             # SSH signing — reuses ~/.ssh/github key, no GPG needed.
             # Per-commit opt-in via `git commit -S`. Flip signByDefault to true

@@ -27,6 +27,10 @@
 
     # Pi (configs/agents.nix): a newer nixpkgs than nixpkgs-unstable's pin, just for it.
     pi-nixpkgs.url = "github:NixOS/nixpkgs/f9ad0d4bed4a33c2667caced86429a69424fe5f1";
+    # OpenCode (configs/opencode.nix), built from its own flake at a release tag. Upgrade:
+    # change the tag, then `nix flake update opencode`. Its nixpkgs is left as its own, since
+    # its node_modules hash depends on the bun it pins.
+    opencode.url = "github:anomalyco/opencode/v2.6.1";
     nix-claude-code = {
       url = "github:ryoppippi/nix-claude-code";
       inputs.nixpkgs.follows = "nixpkgs";

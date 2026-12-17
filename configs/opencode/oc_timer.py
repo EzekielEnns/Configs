@@ -51,8 +51,11 @@ def clock(seconds):
     return f"{h}:{m:02}:{s:02}" if h else f"{m}:{s:02}"
 
 
-def tick():
+def tick(stop):
     while True:
+        # The shell that started us is gone (its pane was closed before mini could stop us).
+        if os.getppid() == 1:
+            stop()
         with lock:
             t = started
         if t is not None:
@@ -103,7 +106,7 @@ def main():
     signal.signal(signal.SIGHUP, stop)
     signal.signal(signal.SIGINT, signal.SIG_IGN)  # ctrl-c belongs to mini
     show("oc")
-    threading.Thread(target=tick, daemon=True).start()
+    threading.Thread(target=tick, args=(stop,), daemon=True).start()
     while True:  # reconnect if the background service restarts
         events = subprocess.Popen(
             ["opencode", "api", "GET", "/api/event"],
