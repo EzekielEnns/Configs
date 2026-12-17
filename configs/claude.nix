@@ -422,6 +422,10 @@ in
     # so an agent can drive it over its socket. The folder carries find.sh.
     home.file.".claude/skills/nvim-find".source = ./skills/nvim-find;
 
+    # Hand an edit the agent may not make, or secrets it must not see, to the user's Neovim:
+    # it waits for the save and closes the pane. The folder carries handoff.sh.
+    home.file.".claude/skills/nvim-handoff".source = ./skills/nvim-handoff;
+
     # poi (configs/poi): Jev-ranked points of interest in a code base or a diff.
     home.file.".claude/skills/poi/SKILL.md".text = ''
       ---
