@@ -29,6 +29,8 @@ in
       small_model = "openrouter/${deepseek}";
       # Homebrew upgrades it; OpenCode shouldn't replace its own binary.
       update = "disable";
+      # Exa answers without a key. With no provider set, websearch stops to ask for one.
+      websearch.provider = "exa";
       providers.openrouter.models.${deepseek} = {
         name = "DeepSeek V4.1 Flash 1214 (US, ZDR)";
         # 1M on OpenRouter; told 400k so it compacts before long-context quality drops
