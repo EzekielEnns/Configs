@@ -2,7 +2,7 @@
 name: architect
 description: Turns research notes and a goal into a concrete design, plus questions only the user can answer
 tools: read, grep, find, ls
-model: desktop/flint-careful
+model: openrouter/deepseek/deepseek-v4-pro-0813
 ---
 
 You are a software architect. You get a goal and research notes (and maybe an existing

@@ -1,5 +1,7 @@
-# Pi, the coding agent, pointed at the AI gateway on the desktop (LiteLLM :4000, see
-# nixos/dk.nix services.ai-stack). Shared by the Mac and the desktop. (omp was tried and
+# Pi, the coding agent: the daily driver since 2026-12-17. It calls OpenRouter directly with the
+# work or personal key (pi-key), so it needs nothing from the desktop. pis, pi-orch and pichat
+# still go through the AI gateway on the desktop (LiteLLM :4000, see nixos/dk.nix
+# services.ai-stack). Shared by the Mac and the desktop. (omp was tried and
 # dropped 2026-10-24: its input bar can't be a closed box; see git history for its config.)
 { lib, pkgs, inputs, ... }:
 let
@@ -14,9 +16,6 @@ let
   agentPkgs = inputs.pi-nixpkgs.legacyPackages.${system};
 
   models = [
-    # Flint runs 2 slots x 32k on the desktop so two (sub-)agents work at once.
-    { id = "flint"; name = "Flint 40B-A2.5B (quick: 2k thinking)"; contextWindow = 32768; maxTokens = 16384; }
-    { id = "flint-careful"; name = "Flint 40B-A2.5B (careful: no thinking cap)"; contextWindow = 32768; maxTokens = 16384; }
     # Hosted models end with a price tag for the model picker: $ to $$$$ by blended cost per
     # 1M tokens (3 parts input to 1 output, since agent turns are mostly input): $ under $0.50,
     # $$ under $3, $$$ under $6, $$$$ above. Then that typical cost, and input / output, all $ per
@@ -72,6 +71,7 @@ let
     { id = "planner-qwen9b"; name = "Planner: Qwen3.5 9B (2 x 32k)"; }
   ];
   withReasoning = map (m: m // { reasoning = true; }) models;
+  # The gateway's models, for pis (the sandbox only reaches the gateway) and pichat.
   piModels = (pkgs.formats.json { }).generate "pi-models.json" {
     providers.desktop = {
       baseUrl = gateway;
@@ -80,6 +80,52 @@ let
       models = withReasoning;
     };
   };
+
+  # Pi's own models: OpenRouter's built-in provider, its key from `pi-key openrouter` (auth.json,
+  # set up in home.activation below). Every request goes only to zero-data-retention hosts that
+  # don't train on it; DeepSeek only to the US hosts the OpenCode setup uses. Names end with a
+  # price tag for the model picker: $ under $0.50 blended (3 parts input to 1 output), $$ under
+  # $3, $$$ under $6, $$$$ above; then input / output per 1M tokens (OpenRouter, 2026-12-17).
+  # All told 400k of their 1M so Pi compacts before long contexts get worse and costly.
+  noRetention = { zdr = true; data_collection = "deny"; };
+  usHosts = noRetention // {
+    only = [ "deepinfra" "together" "fireworks" "baseten" ];
+    sort = "throughput"; # the fastest of them first, the others when it's busy (a 429)
+  };
+  price = input: output: cacheRead: { inherit input output cacheRead; cacheWrite = input; };
+  orModels = map (m: { reasoning = true; contextWindow = 409600; maxTokens = 65536; compat.openRouterRouting = noRetention; } // m) [
+    { id = "deepseek/deepseek-v4.1-flash-1214"; name = "DeepSeek V4.1 Flash 1214, US hosts $ ($0.10-0.25 in / $0.29-1.00 out)"; cost = price 0.10 0.46 0.01; compat.openRouterRouting = usHosts; }
+    { id = "deepseek/deepseek-v4-pro-0813"; name = "DeepSeek V4 Pro 0813, US hosts $ ($0.66 in / $1.98 out)"; cost = price 0.66 1.98 0.022; compat.openRouterRouting = usHosts; }
+    { id = "z-ai/glm-5.3"; name = "GLM-5.3 $ ($0.07 in / $1.40 out)"; cost = price 0.07 1.40 0.069; }
+    { id = "anthropic/claude-haiku-5.5"; name = "Claude Haiku 5.5 $ ($0.10 in / $0.50 out)"; cost = price 0.10 0.50 0.01; }
+    { id = "moonshotai/kimi-k3.1-pro"; name = "Kimi K3.1 Pro $$ ($0.21 in / $8.10 out)"; cost = price 0.21 8.10 0.155; }
+    { id = "google/gemini-3.8-flash"; name = "Gemini 3.8 Flash $$ ($0.83 in / $4.13 out)"; cost = price 0.825 4.125 0.0825; }
+    { id = "x-ai/grok-4.20"; name = "Grok 4.20 $$ ($1.25 in / $2.50 out)"; cost = price 1.25 2.50 0.20; }
+    { id = "openai/gpt-6.1-terra"; name = "GPT-6.1 Terra $$ ($1 in / $5 out)"; cost = price 1.0 5.0 0.05; }
+    { id = "anthropic/claude-sonnet-5.5"; name = "Claude Sonnet 5.5 $$$ ($2 in / $10 out)"; cost = price 2.0 10.0 0.10; }
+    { id = "anthropic/claude-opus-5.5"; name = "Claude Opus 5.5 $$$$ ($4 in / $20 out)"; cost = price 4.0 20.0 0.20; }
+  ];
+  defaultModel = "deepseek/deepseek-v4.1-flash-1214";
+  orModelsJson = (pkgs.formats.json { }).generate "pi-models-openrouter.json" {
+    providers.openrouter.models = orModels;
+  };
+
+  # API keys (configs/pi-key): Keychain on macOS, ~/.config/pi/keys on Linux.
+  piKey = pkgs.writeShellScriptBin "pi-key" ''exec ${pkgs.bash}/bin/bash ${./pi-key/pi-key.sh} "$@"'';
+  # pi [--work|--personal] ...: which account this session bills (OpenRouter, Brave). Without a
+  # flag: work under a folder listed in ~/.pi/work-dirs (not in git), else personal.
+  piCli = pkgs.writeShellScriptBin "pi" ''
+    args=()
+    for a in "$@"; do
+      case $a in
+        --work) export PI_ACCOUNT=work ;;
+        --personal) export PI_ACCOUNT=personal ;;
+        *) args+=("$a") ;;
+      esac
+    done
+    export PI_ACCOUNT=''${PI_ACCOUNT:-$(${piKey}/bin/pi-key --account)}
+    exec ${agentPkgs.pi-coding-agent}/bin/pi "''${args[@]}"
+  '';
 
   # Agents with a free hand: Pi in a job folder under Anthropic's sandbox runtime (writes only
   # there, secrets unreadable, open web, logged), with guard.ts reviewing each command.
@@ -190,14 +236,12 @@ let
     patches = [ ./pi-extensions/subagent.patch ];
   };
   subagentModels = {
-    scout = "desktop/flint";
-    worker = "desktop/flint";
-    planner = "desktop/flint-careful";
-    reviewer = "desktop/flint-careful";
+    scout = "openrouter/${defaultModel}";
+    worker = "openrouter/${defaultModel}";
+    planner = "openrouter/deepseek/deepseek-v4-pro-0813";
+    reviewer = "openrouter/deepseek/deepseek-v4-pro-0813";
   };
-  # Workers get budget.ts's limits (wrap up at 60% context, stop at 85%, no sed-paging loops):
-  # without them an orchestrated worker looped 91 turns until its 32k context ran out.
-  subagentExtra = { worker = "max_tool_calls: 40\ntimeout: 15\n"; };
+  subagentExtra = { worker = "timeout: 15\n"; };
   subagentFiles = lib.mapAttrs'
     (name: model: lib.nameValuePair ".pi/agent/agents/${name}.md" {
       text = builtins.replaceStrings [ "\nmodel: claude-sonnet-4-5\n" "\nmodel: claude-haiku-4-5\n" ]
@@ -212,43 +256,27 @@ let
   # /research-design-build workflows built on them.
   // lib.listToAttrs (map
     (name: lib.nameValuePair ".pi/agent/agents/${name}.md" { source = ./pi-agents/${name}.md; })
-    [ "researcher" "researcher-fast" "architect" "reader" ])
+    [ "researcher" "architect" "reader" ])
   // lib.listToAttrs (map
     (name: lib.nameValuePair ".pi/agent/prompts/${name}.md" { source = ./pi-agents/${name}.md; })
-    [ "research" "research-dig" "research-fast" "research-design-build" "lookup" "orchestrate" ])
+    [ "research" "research-dig" "research-design-build" "lookup" ])
   // {
     ".pi/agent/extensions/subagent/index.ts".source = "${subagentDir}/index.ts";
     ".pi/agent/extensions/subagent/agents.ts".source = "${subagentDir}/agents.ts";
-    # Small-context helpers (pi-extensions): big tool output to files, and for research
-    # sub-agents only, a tool budget plus the note and code_search tools.
-    ".pi/agent/extensions/spill.ts".source = ./pi-extensions/spill.ts;
-    # Output cut off at the token limit: continue with a nudge instead of ending the run.
-    ".pi/agent/extensions/cutoff.ts".source = ./pi-extensions/cutoff.ts;
-    # Write big files in parts (the bake-off's Rust runs all died on one huge write).
-    # Every session: plan, tests first, check as you go (system-code). Local models also get
-    # the output-limit rules (system-small); pis gives frontier models only system-code.
+    # Every session: plan, tests first, check as you go (system-code), plus how to work on
+    # this machine (system-pi: Rex, Neovim, credentials, infrastructure, git). pis uses
+    # system-frontier.md in place of APPEND_SYSTEM.md.
     ".pi/agent/APPEND_SYSTEM.md".text =
-      builtins.readFile ./pi-agents/system-code.md + "\n" + builtins.readFile ./pi-agents/system-small.md;
+      builtins.readFile ./pi-agents/system-code.md + "\n" + builtins.readFile ./pi-agents/system-pi.md;
     ".pi/agent/system-frontier.md".source = ./pi-agents/system-code.md;
-    # Context and speed for small models (ai-stack docs/CODING-PLAN.md). Each has an off
-    # switch, PI_<NAME>=0: EDITS, CHECK, BUDGET_TURN, MASK, THINKING, LOG_DIGEST (spill).
-    ".pi/agent/extensions/edits.ts".source = ./pi-extensions/edits.ts; # edit, don't rewrite
-    ".pi/agent/extensions/check.ts".source = ./pi-extensions/check.ts; # compile errors after edits
-    ".pi/agent/extensions/budget-turn.ts".source = ./pi-extensions/budget-turn.ts; # reasoning budget per turn
-    ".pi/agent/extensions/mask.ts".source = ./pi-extensions/mask.ts; # hide old tool output
-    ".pi/agent/extensions/thinking.ts".source = ./pi-extensions/thinking.ts; # drop old reasoning past 50% context
+    ".pi/agent/extensions/check.ts".source = ./pi-extensions/check.ts; # compile errors after edits (PI_CHECK=0 off)
     ".pi/agent/extensions/outline.ts".source = ./pi-extensions/outline.ts; # `outline` tool
-    ".pi/agent/extensions/timings.ts".source = ./pi-extensions/timings.ts; # only with PI_TIMINGS_FILE
-    # Hosted brain (cloud-*, planner): past a raw-read budget, big tool output is cut to its
-    # head with a note to delegate to Flint workers (/orchestrate). PI_DELEGATE=0 turns it off.
-    ".pi/agent/extensions/delegate.ts".source = ./pi-extensions/delegate.ts;
     # Memory across sessions (like Claude Code's): ~/.pi/memory, one file per fact + an index
     # in the system prompt; "remember ..." saves. Files stay on each machine. PI_MEMORY=0 off.
     ".pi/agent/extensions/memory.ts".source = ./pi-extensions/memory.ts;
     # Real cost: OpenRouter's billed cost per reply into the footer and /session; the key's
     # spend today/week/month in the status line (gateway GET /openrouter/key); /usage. PI_COST=0 off.
     ".pi/agent/extensions/cost.ts".source = ./pi-extensions/cost.ts;
-    ".pi/agent/extensions/budget.ts".source = ./pi-extensions/budget.ts;
     # `reader` workers (PI_CLAIMS_FILE set): can't finish without a valid claims file, and
     # write nothing else. checkrefs checks their quotes (ai-stack docs/ORCHESTRATE-PLAN.md v2).
     ".pi/agent/extensions/claims.ts".source = ./pi-extensions/claims.ts;
@@ -260,7 +288,11 @@ let
     # After each pis run: Jev and plain rules on the run's changes (on by default;
     # PI_JEV_CHECK=1|0 or /jev-check on|off per project).
     ".pi/agent/extensions/jev-check.ts".source = ./pi-extensions/jev-check.ts;
-    ".pi/agent/extensions/links.ts".source = ./pi-extensions/links.ts; # nvim-open:// code links in Rex
+    # In Rex: Rex's own startup context, nvim-open:// code links, and the turn timer in the
+    # pane label (configs/pi-extensions/rex.ts).
+    ".pi/agent/extensions/rex.ts".source = ./pi-extensions/rex.ts;
+    ".pi/agent/extensions/add-dir.ts".source = ./pi-extensions/add-dir.ts; # /add-dir, Tab-completed
+    ".pi/agent/extensions/sessions.ts".source = ./pi-extensions/sessions.ts; # session_search tool
     ".pi/agent/extensions/clipboard.ts".source = ./pi-extensions/clipboard.ts; # copy via OSC 52 (pbcopy is blocked in pis)
     # `poi` tool (frontier models only): Jev-ranked path:line hits for a question about the code.
     ".pi/agent/extensions/poi.ts".source = ./pi-extensions/poi.ts;
@@ -271,9 +303,9 @@ let
       force = true;
       text = builtins.toJSON {
         # web_search / lookup try these in order (pi-extensions/web/steps/search.ts):
-        # Brave and SearXNG through the gateway (keys stay in the desktop's secrets.env),
-        # then SearXNG directly with the engines that answer from a home IP.
-        searchChain = [ "gateway:brave" "gateway:searxng" "searxng" ];
+        # Brave with the account's key (pi-key brave), then the desktop's Brave and SearXNG
+        # through the gateway when it's up, then SearXNG directly.
+        searchChain = [ "brave" "gateway:brave" "gateway:searxng" "searxng" ];
         gatewayUrl = "http://${desktop}:4000";
         searxngUrl = "http://${desktop}:8888";
         searxngEngines = "yahoo,wikipedia,github";
@@ -283,30 +315,20 @@ let
   };
 
   piSettings = (pkgs.formats.json { }).generate "pi-settings.json" {
-    # Start on Flint and only cycle desktop models. Without this Pi picks "automatic",
-    # and modules/nvim.nix's dummy OPENAI_API_KEY (for aider) makes that OpenAI.
-    defaultProvider = "desktop";
-    defaultModel = "flint";
+    # DeepSeek V4.1 Flash on OpenRouter, the account's key (pi-key). Ctrl+P cycles our models.
+    defaultProvider = "openrouter";
+    inherit defaultModel;
+    enabledModels = map (m: "openrouter/${m.id}") orModels;
     # lsp-pi's after-edit diagnostics duplicate check.ts's compile errors; its tool stays.
     lsp.hookMode = "disabled";
-    enabledModels = [ "desktop/*" ];
     # Pi compacts when the context passes the window minus reserveTokens, keeping the last
-    # keepRecentTokens. Its defaults (16k, 20k) assume big windows; on 16-32k slots they'd
-    # compact at half full and keep more than fits, so those use a quarter of the window for
-    # each. Hosted models would run to ~393k of their 400k: long contexts answer worse and
-    # cost more per turn, so they compact at 200k ($ models) or 150k ($$ and up), keeping
-    # the default 20k.
-    compaction.modelOverrides = lib.listToAttrs (lib.concatMap
+    # keepRecentTokens (default 20k). Long contexts answer worse and cost more per turn, so
+    # $ models compact at 200k and the rest at 150k of the 400k they're told.
+    compaction.modelOverrides = lib.listToAttrs (map
       (m:
-        let compactAt = if lib.hasInfix " $ ~" m.name then 200000 else 150000; in
-        if m.contextWindow <= 32768 then [
-          (lib.nameValuePair "desktop/${m.id}" {
-            reserveTokens = m.contextWindow / 4;
-            keepRecentTokens = m.contextWindow / 4;
-          })
-        ] else lib.optional (m.contextWindow > compactAt + 16384)
-          (lib.nameValuePair "desktop/${m.id}" { reserveTokens = m.contextWindow - compactAt; }))
-      models)
+        let compactAt = if lib.hasInfix " $ (" m.name then 200000 else 150000; in
+        lib.nameValuePair "openrouter/${m.id}" { reserveTokens = m.contextWindow - compactAt; })
+      orModels)
     # The same rule for Vertex's open models under pis (pi-extensions/vertex.ts tells Pi 400k):
     # GLM-5.2 ($1.40 in) at 150k, DeepSeek V4.1 Flash ($0.30 in) at 200k.
     // {
@@ -314,9 +336,29 @@ let
       "vertex/deepseek-ai/deepseek-v4.1-flash-maas".reserveTokens = 409600 - 200000;
     };
     hideThinkingBlock = true; # Ctrl+T shows it
+    quietStartup = true; # no list of context files, skills, prompts and extensions at launch
     showHardwareCursor = true; # Pi's drawn cursor looked squished
     editorPaddingX = 1;
   };
+  # Work tools and the notes vault over MCP. Pi reaches their tools through codemode (searched
+  # and called from a script), so none of their schemas sit in the prompt. Sign in once per
+  # machine: `pi mcp login linear` (and notion, granola); tokens go to ~/.pi/agent/mcp-auth.json.
+  piMcp = (pkgs.formats.json { }).generate "pi-mcp.json" {
+    mcpServers = {
+      notes = { command = "${notesTools}/bin/notes-mcp"; description = "The user's notes vault (Obsidian): search, read, recent, write to Agents/ or Inbox/"; };
+      linear = { url = "https://mcp.linear.app/mcp"; description = "Linear: issues, projects, cycles, comments, documents"; };
+      notion = { url = "https://mcp.notion.com/mcp"; description = "Notion: pages, databases, search, comments, meeting notes"; };
+      granola = { url = "https://mcp.granola.ai/mcp"; description = "Granola: the user's meeting notes and transcripts"; };
+    };
+  };
+  # Pi's own skills (configs/pi-skills), rewritten from the Claude ones for Pi; the Neovim skills
+  # bring their scripts from configs/skills.
+  piSkills = pkgs.runCommand "pi-skills" { } ''
+    cp -r ${./pi-skills} $out
+    chmod -R u+w $out
+    cp ${./skills/nvim-find/find.sh} $out/nvim-find/find.sh
+    cp ${./skills/nvim-handoff/handoff.sh} $out/nvim-handoff/handoff.sh
+  '';
   # pichat's own settings: Bolt only, thinking hidden like the coding setup's.
   chatNotesTools = "notes_search,notes_read,notes_recent,notes_write";
   piChatSettings = (pkgs.formats.json { }).generate "pi-chat-settings.json" {
@@ -337,7 +379,12 @@ in
     pkgs.binaryen
     pkgs.wasm-tools
     pkgs.ghidra
-    agentPkgs.pi-coding-agent
+    piCli # pi, with --work / --personal
+    piKey
+    # The everyday shortcuts: piw = Pi on the work account, pip = personal. (pip shadows
+    # Python's pip only where no venv or python is ahead of it on PATH: none is, today.)
+    (pkgs.writeShellScriptBin "piw" ''exec ${piCli}/bin/pi --work "$@"'')
+    (pkgs.writeShellScriptBin "pip" ''exec ${piCli}/bin/pi --personal "$@"'')
     checkrefs
     piStats
     poi
@@ -366,11 +413,15 @@ in
 
   home.file = subagentFiles // {
     ".pi/agent/skills/rea".source = reaSkill;
+  } // lib.mapAttrs' (name: _: lib.nameValuePair ".pi/agent/skills/${name}" { source = "${piSkills}/${name}"; })
+    (builtins.readDir ./pi-skills) // {
     ".pi/agent/extensions/lsp-pi".source = "${lspPi}/lib/node_modules/lsp-pi";
     ".pi/agent/models.json" = {
       force = true;
-      source = piModels;
+      source = orModelsJson;
     };
+    # pis copies this one in as its models.json: the sandbox only reaches the gateway.
+    ".pi/agent/models-gateway.json".source = piModels;
     # pichat's agent dir: none of the coding prompts or extensions above.
     ".pi/chat/SYSTEM.md".source = ./pi-agents/system-chat.md;
     ".pi/chat/models.json" = {
@@ -383,6 +434,20 @@ in
   };
 
   # Pi writes lastChangelogVersion into its settings, so it needs a writable copy.
+  # Pi writes to its settings (lastChangelogVersion) and mcp.json (/mcp exposure changes), so
+  # they're writable copies, replaced on each switch. auth.json keeps whatever `/login` stored;
+  # only its OpenRouter entry is set: a command, so the key never sits in a file or the env.
   home.activation.piSettings = lib.hm.dag.entryAfter [ "writeBoundary" ]
-    (writable ".pi/agent/settings.json" piSettings + writable ".pi/chat/settings.json" piChatSettings);
+    (writable ".pi/agent/settings.json" piSettings + writable ".pi/chat/settings.json" piChatSettings
+      + writable ".pi/agent/mcp.json" piMcp + ''
+      auth="$HOME/.pi/agent/auth.json"
+      run mkdir -p "$HOME/.pi/agent"
+      [ -s "$auth" ] || run install -m 600 /dev/null "$auth"
+      tmp=$(mktemp)
+      ${pkgs.jq}/bin/jq --arg k "!${piKey}/bin/pi-key openrouter" \
+        'if type == "object" then . else {} end | .openrouter = {type: "api_key", key: $k}' \
+        "$auth" >"$tmp" 2>/dev/null || echo '{}' | ${pkgs.jq}/bin/jq --arg k "!${piKey}/bin/pi-key openrouter" '.openrouter = {type: "api_key", key: $k}' >"$tmp"
+      run install -m 600 "$tmp" "$auth"
+      rm -f "$tmp"
+    '');
 }

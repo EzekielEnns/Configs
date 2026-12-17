@@ -111,7 +111,7 @@ const agentDir = join(meta, "pi-agent");
 mkdirSync(join(agentDir, "sessions"), { recursive: true });
 const small = process.env.PI_SANDBOX_PROFILE === "small";
 const links = {
-	agents: "agents", bin: "bin", extensions: "extensions", "models.json": "models.json", prompts: "prompts",
+	agents: "agents", bin: "bin", extensions: "extensions", "models.json": "models-gateway.json", prompts: "prompts",
 	// Frontier models skip the local models' 16k-output rules (write in 150-line parts).
 	"APPEND_SYSTEM.md": small ? "APPEND_SYSTEM.md" : "system-frontier.md",
 };

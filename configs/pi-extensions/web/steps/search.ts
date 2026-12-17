@@ -3,10 +3,11 @@
  *   gateway:<tool>  LiteLLM's /v1/search/<tool> on the desktop (Brave, SearXNG, ...); API
  *                   keys stay in the desktop's secrets.env, never on this machine
  *   searxng         SearXNG directly, with its engines pinned (Yahoo answers from a home IP)
- *   brave           Brave's API directly with $BRAVE_SEARCH_API_KEY: a project's own key, for
- *                   work that shouldn't go through the desktop (pi-sandbox passes it in)
+ *   brave           Brave's API directly: $BRAVE_SEARCH_API_KEY (pi-sandbox passes a project's
+ *                   own key in), else `pi-key brave` (the work or personal key)
  * The order comes from $PI_SEARCH_CHAIN (comma-separated) or ~/.pi/searxng.json `searchChain`.
  */
+import { piKey } from "./key.js";
 import { runStep } from "./step.js";
 
 export interface Result {
@@ -47,8 +48,8 @@ async function gateway(cfg: SearchConfig, tool: string, query: string, max: numb
 }
 
 async function brave(query: string, max: number, signal: AbortSignal): Promise<Result[]> {
-	const key = process.env.BRAVE_SEARCH_API_KEY;
-	if (!key) throw new Error("no BRAVE_SEARCH_API_KEY");
+	const key = process.env.BRAVE_SEARCH_API_KEY ?? piKey("brave");
+	if (!key) throw new Error("no Brave key (BRAVE_SEARCH_API_KEY or pi-key brave)");
 	const url = new URL("https://api.search.brave.com/res/v1/web/search");
 	url.searchParams.set("q", query);
 	url.searchParams.set("count", String(Math.min(max, 20)));

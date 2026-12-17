@@ -12,7 +12,7 @@
  *   here: search, fetch the top pages in parallel, pick passages.
  * - dig: for each angle of a research question, search, rank the results (Jev, primary
  *   sources first), fetch the best readable pages (a failed or empty page is replaced by the
- *   next result), and have a reader model (Flint, one direct call per page, claims JSON
+ *   next result), and have a reader model (DeepSeek V4.1 Flash, one direct call per page, claims JSON
  *   schema) list the facts in each page's passages; only claims whose quote is found on the
  *   saved page come back (/research-dig). The pi-orch pattern: a script finds and checks,
  *   the model only reads.
@@ -40,6 +40,7 @@ import TurndownService from "turndown";
 import { loadConfig } from "./config.js";
 import { chunk } from "./steps/chunk.js";
 import { evidence } from "./steps/evidence.js";
+import { piKey } from "./steps/key.js";
 import { CANDIDATES, evidenceUrl, prune } from "./steps/prune.js";
 import { rank, type Scored } from "./steps/rank.js";
 import { type Result, search, type SearchConfig } from "./steps/search.js";
@@ -53,12 +54,16 @@ const TIMEOUT = 30_000;
 const PDFTOTEXT = process.env.PI_PDFTOTEXT ?? "@PDFTOTEXT@";
 const DAY = 24 * 60 * 60 * 1000;
 const turndown = new TurndownService({ headingStyle: "atx", codeBlockStyle: "fenced" });
-// dig's reader: one chat call per page through the gateway, at most READER_SLOTS at once
-// (Flint's llama.cpp slots).
-const READER_URL = process.env.PI_READER_GATEWAY ?? "http://desktop:4000/v1";
-// PI_WORKER_MODEL (e.g. desktop/bolt) swaps Flint out here too; other models get 2 slots.
-const READER_MODEL = process.env.PI_READER_MODEL ?? process.env.PI_WORKER_MODEL?.replace(/^desktop\//, "") ?? "flint";
-const READER_SLOTS = Number(process.env.PI_READER_SLOTS) || (READER_MODEL === "flint" ? 3 : 2);
+// dig's reader: one chat call per page, at most READER_SLOTS at once. By default the cheapest
+// zero-retention host of DeepSeek V4.1 Flash on OpenRouter, with the account's key: readers only
+// see public web pages, so no host pin (~$0.03-0.06 in / $0.2-0.5 out per 1M, 2026-12-17).
+// PI_DIG_MODEL swaps in another OpenRouter model. PI_READER_MODEL (pichat sets bolt) reads on
+// the desktop gateway instead, local only.
+const READER_LOCAL = !!(process.env.PI_READER_MODEL || process.env.PI_READER_GATEWAY);
+const READER_URL = process.env.PI_READER_GATEWAY ?? (READER_LOCAL ? "http://desktop:4000/v1" : "https://openrouter.ai/api/v1");
+const READER_MODEL = process.env.PI_READER_MODEL ?? process.env.PI_DIG_MODEL ?? "deepseek/deepseek-v4.1-flash-1214";
+const READER_SLOTS = Number(process.env.PI_READER_SLOTS) || (READER_LOCAL ? 2 : 4);
+const READER_ROUTING = { sort: "price", zdr: true, data_collection: "deny" };
 // PI_READER_THINKING=0: readers answer without thinking (chat_template_kwargs). Bolt read one
 // page's passages in 3.6 s instead of 13.1 s this way, with the same claims (2026-11-01).
 const READER_NO_THINK = process.env.PI_READER_THINKING === "0";
@@ -341,10 +346,13 @@ async function readPage(
 			],
 			...(schema ? { response_format: { type: "json_schema", json_schema: { name: "claims", schema: CLAIMS_SCHEMA } } } : {}),
 			...(READER_NO_THINK ? { chat_template_kwargs: { enable_thinking: false } } : {}),
+			...(READER_LOCAL ? {} : { provider: READER_ROUTING }),
 		};
+		const key = READER_LOCAL ? undefined : piKey("openrouter");
+		if (!READER_LOCAL && !key) throw new Error("no OpenRouter key (pi-key openrouter)");
 		const res = await fetch(`${READER_URL}/chat/completions`, {
 			method: "POST",
-			headers: { "Content-Type": "application/json" },
+			headers: { "Content-Type": "application/json", ...(key ? { Authorization: `Bearer ${key}` } : {}) },
 			body: JSON.stringify(body),
 			signal: AbortSignal.timeout(READER_TIMEOUT),
 		});
@@ -356,7 +364,7 @@ async function readPage(
 		const claims = (parsed.claims ?? []).filter((c) => c && typeof c.claim === "string" && typeof c.quote === "string");
 		return { claims, cut: (msg.reasoning_content ?? "").includes("Thinking budget reached") };
 	};
-	// Flint sometimes drafts the claims while thinking, hits its thinking budget, and the
+	// A small reader (Flint, earlier) sometimes drafts the claims while thinking, hits its thinking budget, and the
 	// schema-held answer then comes out empty (eval: 3 relevant pages, 0 claims). Once more
 	// without the schema in that case; the reply is still parsed as JSON.
 	const first = await ask(true);

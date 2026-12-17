@@ -25,7 +25,9 @@
 # mid-edit, so nothing was touched.
 set -euo pipefail
 
-find=~/.claude/skills/nvim-find/find.sh
+# nvim-find sits next to this skill (Claude: ~/.claude/skills, Pi: ~/.pi/agent/skills).
+find=$(dirname "$0")/../nvim-find/find.sh
+[ -x "$find" ] || find=~/.claude/skills/nvim-find/find.sh
 abs() { case "$1" in /*) printf %s "$1" ;; *) printf %s "$PWD/$1" ;; esac; }
 mt() { stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null || echo 0; }
 cmd=${1:?put|wait|done}

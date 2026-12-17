@@ -1,7 +1,7 @@
 ---
 name: reader
 description: Reads one slice of code for an orchestrated job and writes checkable claims as JSON
-model: desktop/flint
+model: desktop/cloud-deepseek
 thinking: low
 timeout: 5
 ---

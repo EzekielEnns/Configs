@@ -2,7 +2,7 @@
 name: researcher
 description: Web and code research on one angle of a question; saves findings as notes and returns a short summary
 tools: web_search, fetch_content, code_search, grep, read, note
-model: desktop/flint
+model: openrouter/deepseek/deepseek-v4.1-flash-1214
 thinking: low
 max_tool_calls: 18
 timeout: 10

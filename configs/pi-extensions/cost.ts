@@ -1,21 +1,23 @@
 /**
  * Real cost, from OpenRouter, instead of a price list.
  *
- * - Each reply: the gateway passes OpenRouter's `usage.cost` (dollars actually charged, on the
- *   host that served it) through in the last stream chunk. It goes into the reply's usage, so
+ * - Each reply: OpenRouter's `usage.cost` (dollars actually charged, on the host that served
+ *   it) comes in the last stream chunk. It goes into the reply's usage, so
  *   Pi's footer and `/session` show what was billed. Local models have no cost and stay $0.
  * - Status line: the OpenRouter key's spend today, this week and this month, and what's left of
- *   its limit. That's everything on the key: every machine, pis, sub-agents, Jev (poi, guards).
- *   It comes from the gateway's GET /openrouter/key (ai-stack), which adds the key, and is
- *   refreshed when a session starts and after each run.
+ *   its limit, for the account in use ($PI_ACCOUNT: work or personal). That's everything on the
+ *   key: every machine, sub-agents, the guard's Jev calls. It comes from OpenRouter's GET /key
+ *   with the session's own key, refreshed when a session starts and after each run.
  * - `/usage`: this session's cost by model, then the key's totals.
  *
- * PI_COST=0 turns it off; PI_COST_URL points at another gateway.
+ * PI_COST=0 turns it off.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const ON = process.env.PI_COST !== "0";
-const URL = process.env.PI_COST_URL ?? "http://desktop:4000/openrouter/key";
+const URL = "https://openrouter.ai/api/v1/key";
+const ACCOUNT = process.env.PI_ACCOUNT;
+type Registry = { getApiKeyForProvider(provider: string): Promise<string | undefined> };
 const REFRESH_MS = 30_000;
 
 type KeyInfo = {
@@ -32,9 +34,11 @@ type Msg = { role: string; model?: string; responseId?: string; usage?: Usage };
 
 const usd = (n: number) => (n < 1 ? `$${n.toFixed(3)}` : `$${n.toFixed(2)}`);
 
-async function keyInfo(): Promise<KeyInfo | undefined> {
+async function keyInfo(registry: Registry): Promise<KeyInfo | undefined> {
 	try {
-		const res = await fetch(URL, { signal: AbortSignal.timeout(5000) });
+		const key = await registry.getApiKeyForProvider("openrouter");
+		if (!key) return undefined;
+		const res = await fetch(URL, { signal: AbortSignal.timeout(5000), headers: { Authorization: `Bearer ${key}` } });
 		if (!res.ok) return undefined;
 		return ((await res.json()) as { data?: KeyInfo }).data;
 	} catch {
@@ -46,7 +50,7 @@ function keyLine(k: KeyInfo): string {
 	const parts = [`today ${usd(k.usage_daily ?? 0)}`, `week ${usd(k.usage_weekly ?? 0)}`, `month ${usd(k.usage_monthly ?? 0)}`];
 	if (k.limit != null && k.limit_remaining != null)
 		parts.push(`${usd(k.limit_remaining)} of ${usd(k.limit)} left${k.limit_reset ? ` (${k.limit_reset})` : ""}`);
-	return `OpenRouter ${parts.join(" · ")}`;
+	return `OpenRouter${ACCOUNT ? ` ${ACCOUNT}` : ""} ${parts.join(" · ")}`;
 }
 
 /** Split the billed total over input, output and cache by Pi's own estimate, or by tokens. */
@@ -81,10 +85,13 @@ export default function (pi: ExtensionAPI) {
 		return { message: { ...m, usage: withCost(m.usage, cost) } as typeof event.message };
 	});
 
-	const refresh = async (ctx: { ui: { setStatus(key: string, text: string | undefined): void } }, force = false) => {
+	const refresh = async (
+		ctx: { ui: { setStatus(key: string, text: string | undefined): void }; modelRegistry: Registry },
+		force = false,
+	) => {
 		if (!force && Date.now() - lastFetch < REFRESH_MS) return;
 		lastFetch = Date.now();
-		const k = await keyInfo();
+		const k = await keyInfo(ctx.modelRegistry);
 		if (!k) return;
 		// The fetch can outlive the session (`pi -p` exits right after its run), and a stale
 		// ctx throws on .ui; with `void refresh(...)` that was an unhandled rejection.
@@ -110,8 +117,8 @@ export default function (pi: ExtensionAPI) {
 			const lines = [`This session: ${usd(total)}`];
 			for (const [model, c] of [...byModel].sort((a, b) => b[1] - a[1])) lines.push(`  ${model}: ${usd(c)}`);
 			lastFetch = 0;
-			const k = await keyInfo();
-			lines.push(k ? keyLine(k) : `OpenRouter totals unavailable (${URL})`);
+			const k = await keyInfo(ctx.modelRegistry);
+			lines.push(k ? keyLine(k) : "OpenRouter totals unavailable (no key, or OpenRouter didn't answer)");
 			if (k) ctx.ui.setStatus("cost", keyLine(k));
 			ctx.ui.notify(lines.join("\n"), "info");
 		},
