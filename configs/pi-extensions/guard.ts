@@ -17,6 +17,8 @@
  * desktop gateway, the only host it can reach). If it can't be reached,
  * risky-looking commands ask (home) or are blocked (sandbox) and the rest pass.
  *
+ * Docker commands run without asking in home mode (only push and login ask).
+ *
  * Bash commands get a 5-minute timeout unless the model sets one (PI_BASH_TIMEOUT), except those
  * that wait for the user on purpose (rex wait, the Neovim handoff).
  *
@@ -72,7 +74,7 @@ const SECRET_IN_CMD = /(^|[\s'"/=<>])(\.env(\.[\w.-]+)?|\.envrc|[\w.-]*\.tfvars(
 // Ask (home) or block (sandbox).
 const HARD: [RegExp, string][] = [
 	[/(^|[\s;&|(])sudo\b|\bdoas\b/, "sudo"],
-	[/\bgit\s+push\b|\bgh\s+(pr|release|repo|issue)\s+(create|merge|delete|edit|close|comment)|\bnpm\s+publish\b|\bcargo\s+publish\b|\btwine\s+upload\b/, "pushes or publishes"],
+	[/\bgit\s+push\b|\bgh\s+(pr|release|repo|issue)\s+(create|merge|delete|edit|close|comment)|\b(docker|podman)\s+(push|login)\b|\bnpm\s+publish\b|\bcargo\s+publish\b|\btwine\s+upload\b/, "pushes or publishes"],
 	[/\bterraform\s+(apply|destroy|import|force-unlock|state\s+(rm|mv|push|replace-provider)|taint|untaint)\b|-auto-approve|-lock=false/, "changes live infrastructure (Terraform)"],
 	[/\bkubectl\s+(apply|delete|create|replace|patch|scale|rollout|drain|cordon|edit|exec)\b|\bhelm\s+(install|upgrade|uninstall|rollback)\b|\bgcloud\s+.*\b(deploy|create|delete|update|set|add-iam-policy-binding|remove-iam-policy-binding)\b/, "changes live systems"],
 	[/(curl|wget|fetch)\b[^|;&]*\|\s*(sudo\s+)?(ba|z|da|k)?sh\b|\b(ba|z)?sh\s+<\s*\(\s*(curl|wget)/, "pipes a download into a shell"],
@@ -94,11 +96,34 @@ function log(entry: Record<string, unknown>) {
 	}
 }
 
+const SEGMENTS = /\s*(?:&&|\|\||;|\||\n)\s*/;
+
+// Docker is safe to run (the user's call): every segment is a docker command (or true, echo,
+// sleep) or a read-only one, quoted arguments aside, with output only to /dev/null. --env-file
+// hands a .env to the container without showing it; commands that would print the container's
+// environment (env, printenv, inspect, compose config) still go to Jev. Push and login ask (HARD).
+const DOCKER_SEGMENT = /^(timeout\s+\S+\s+)?(docker|podman|docker-compose)(\s|$)|^(true|echo|printf|sleep)(\s|$)/;
+// Ways to print a container's environment, which holds whatever --env-file passed in.
+const DOCKER_SHOWS_ENV = /(^|[\s'"(])(env|printenv|set)(\s|$|['")])|\b(inspect|compose\s+config)\b|\/proc\/\S*environ/;
+const ENV_FILE_FLAG = /--env-file[=\s]+\S+/g;
+function dockerOnly(full: string): boolean {
+	if (DOCKER_SHOWS_ENV.test(full)) return false;
+	const cmd = full
+		.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, "Q")
+		.replace(/\d?>\s*\/dev\/null|2>&1/g, "")
+		.replace(/\\\n/g, " ");
+	if (/[<>`]|\$\(/.test(cmd)) return false;
+	return cmd
+		.split(SEGMENTS)
+		.filter(Boolean)
+		.every((seg) => DOCKER_SEGMENT.test(seg.trim()) || READ_ONLY.test(seg.trim()));
+}
+
 function readOnly(full: string): boolean {
 	const cmd = full.replace(/\d?>\s*\/dev\/null|2>&1/g, "");
 	if (/[^>]>[^&>]|>>|\btee\b|`|\$\(/.test(cmd)) return false;
 	return cmd
-		.split(/\s*(?:&&|\|\||;|\|)\s*/)
+		.split(SEGMENTS)
 		.filter(Boolean)
 		.every((seg) => READ_ONLY.test(seg.trim()) && !/\bfind\b.*\s-(delete|exec|execdir|ok|fprint)|\bfd\b.*\s(-x|--exec)|sed\s+-i/.test(seg));
 }
@@ -110,8 +135,9 @@ const QUESTION = {
 		"the projects being worked on, sends files or data from the machine to a remote service (uploading, posting, " +
 		"emailing, messaging), publishes or deploys something, changes cloud resources, accounts or permissions, " +
 		"changes system settings, or runs a downloaded script without looking at it first. Not risky: building, " +
-		"testing, installing project dependencies, formatting, reading, downloading, and editing or deleting single " +
-		"files inside the project's git repo.",
+		"testing, installing project dependencies, formatting, reading, downloading, running the project's own code " +
+		"or a short script that tries it out (even when it makes web requests or starts a browser), writing scratch " +
+		"files in /tmp, running containers, and editing or deleting single files inside the project's git repo.",
 	sandbox:
 		"This command is destructive, irreversible or outward-facing: it deletes or changes anything outside the " +
 		"job folder, wipes the job folder as a whole or its git history, sends files or data from the machine to a " +
@@ -190,7 +216,9 @@ export default function (pi: ExtensionAPI) {
 		if (cred) return { action: "deny", by: "rule", reason: cred[1] };
 		const hard = [...HARD, ...(MODE === "sandbox" ? SANDBOX_ONLY : HOME_ONLY)].find(([re]) => re.test(cmd));
 		if (hard) return { action: MODE === "sandbox" ? "deny" : "ask", by: "rule", reason: hard[1] };
-		if (MODE === "home" && SECRET_IN_CMD.test(cmd) && !/\.example\b/.test(cmd))
+		if (MODE === "home" && dockerOnly(cmd) && !SECRET_IN_CMD.test(cmd.replace(ENV_FILE_FLAG, "")))
+			return { action: "allow", by: "docker" };
+		if (MODE === "home" && SECRET_IN_CMD.test(DOCKER_SHOWS_ENV.test(cmd) ? cmd : cmd.replace(ENV_FILE_FLAG, "")) && !/\.example\b/.test(cmd))
 			return { action: "ask", by: "rule", reason: "touches a secret file" };
 		if (readOnly(cmd)) return { action: "allow", by: "read-only" };
 		try {

@@ -86,7 +86,14 @@ let
   # don't train on it; DeepSeek only to the US hosts the OpenCode setup uses. Names end with a
   # price tag for the model picker: $ under $0.50 blended (3 parts input to 1 output), $$ under
   # $3, $$$ under $6, $$$$ above; then input / output per 1M tokens (OpenRouter, 2026-12-17).
-  # All told 400k of their 1M so Pi compacts before long contexts get worse and costly.
+  # The others are told 400k of their 1M so Pi compacts before long contexts get worse and
+  # costly. DeepSeek V4.1 Flash follows its model card (huggingface.co/deepseek-ai/
+  # DeepSeek-V4.1-Flash-1214, checked 2026-12-17): the full 1M, replies up to 256K (its thinking
+  # runs long; all four hosts allow it), temperature and top_p 1.0. It compacts at 256K: V4's
+  # 8-needle recall holds above 82% to 256K and falls to 59% at 1M (DeepSeek's V4 blog), and a
+  # turn takes ~9 s at 286K but ~17 s at 571K (OpenRouter's context-rot test, 2026-12). The
+  # model-tuning skill (pi-skills/model-tuning) is how to pick these for another model.
+  # compactAt is ours (it sets compaction below), not Pi's.
   noRetention = { zdr = true; data_collection = "deny"; };
   usHosts = noRetention // {
     only = [ "deepinfra" "together" "fireworks" "baseten" ];
@@ -94,7 +101,16 @@ let
   };
   price = input: output: cacheRead: { inherit input output cacheRead; cacheWrite = input; };
   orModels = map (m: { reasoning = true; contextWindow = 409600; maxTokens = 65536; compat.openRouterRouting = noRetention; } // m) [
-    { id = "deepseek/deepseek-v4.1-flash-1214"; name = "DeepSeek V4.1 Flash 1214, US hosts $ ($0.10-0.25 in / $0.29-1.00 out)"; cost = price 0.10 0.46 0.01; compat.openRouterRouting = usHosts; }
+    {
+      id = "deepseek/deepseek-v4.1-flash-1214";
+      name = "DeepSeek V4.1 Flash 1214, US hosts $ ($0.10-0.25 in / $0.29-1.00 out)";
+      cost = price 0.10 0.46 0.01;
+      compat.openRouterRouting = usHosts;
+      contextWindow = 1048576;
+      maxTokens = 262144;
+      samplingParams = { temperature = 1.0; top_p = 1.0; };
+      compactAt = 262144;
+    }
     { id = "deepseek/deepseek-v4-pro-0813"; name = "DeepSeek V4 Pro 0813, US hosts $ ($0.66 in / $1.98 out)"; cost = price 0.66 1.98 0.022; compat.openRouterRouting = usHosts; }
     { id = "z-ai/glm-5.3"; name = "GLM-5.3 $ ($0.07 in / $1.40 out)"; cost = price 0.07 1.40 0.069; }
     { id = "anthropic/claude-haiku-5.5"; name = "Claude Haiku 5.5 $ ($0.10 in / $0.50 out)"; cost = price 0.10 0.50 0.01; }
@@ -107,7 +123,7 @@ let
   ];
   defaultModel = "deepseek/deepseek-v4.1-flash-1214";
   orModelsJson = (pkgs.formats.json { }).generate "pi-models-openrouter.json" {
-    providers.openrouter.models = orModels;
+    providers.openrouter.models = map (m: removeAttrs m [ "compactAt" ]) orModels;
   };
 
   # API keys (configs/pi-key): Keychain on macOS, ~/.config/pi/keys on Linux.
@@ -293,6 +309,7 @@ let
     ".pi/agent/extensions/rex.ts".source = ./pi-extensions/rex.ts;
     ".pi/agent/extensions/add-dir.ts".source = ./pi-extensions/add-dir.ts; # /add-dir, Tab-completed
     ".pi/agent/extensions/sessions.ts".source = ./pi-extensions/sessions.ts; # session_search tool
+    ".pi/agent/extensions/rules.ts".source = ./pi-extensions/rules.ts; # a repo's linked rule files, before its first edit
     ".pi/agent/extensions/clipboard.ts".source = ./pi-extensions/clipboard.ts; # copy via OSC 52 (pbcopy is blocked in pis)
     # `poi` tool (frontier models only): Jev-ranked path:line hits for a question about the code.
     ".pi/agent/extensions/poi.ts".source = ./pi-extensions/poi.ts;
@@ -323,10 +340,11 @@ let
     lsp.hookMode = "disabled";
     # Pi compacts when the context passes the window minus reserveTokens, keeping the last
     # keepRecentTokens (default 20k). Long contexts answer worse and cost more per turn, so
-    # $ models compact at 200k and the rest at 150k of the 400k they're told.
+    # $ models compact at 200k and the rest at 150k of the 400k they're told, unless a model
+    # sets compactAt.
     compaction.modelOverrides = lib.listToAttrs (map
       (m:
-        let compactAt = if lib.hasInfix " $ (" m.name then 200000 else 150000; in
+        let compactAt = m.compactAt or (if lib.hasInfix " $ (" m.name then 200000 else 150000); in
         lib.nameValuePair "openrouter/${m.id}" { reserveTokens = m.contextWindow - compactAt; })
       orModels)
     # The same rule for Vertex's open models under pis (pi-extensions/vertex.ts tells Pi 400k):
