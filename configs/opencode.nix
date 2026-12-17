@@ -45,12 +45,14 @@ let
     "git status *" "git diff *" "git log *" "git show *" "git branch *" "git rev-parse *"
     "git ls-files *" "git blame *" "git remote -v"
     "ls *" "pwd" "rg *" "grep *" "cat *" "head *" "tail *" "wc *" "which *" "echo *" "jq *"
+    "cd *" "find *" "tree *" "sed -n *" "nl *" "file *" "stat *" "du *" "diff *" "sort *" "uniq *"
+    "cut *" "tr *" "basename *" "dirname *" "realpath *" "readlink *" "date *" "true"
     "nix eval *" "nix flake metadata *" "nix path-info *"
     "terraform fmt *" "terraform validate *" "terraform plan *" "terraform show *"
     "terraform state list *" "terraform state show *" "terraform providers *" "terraform version *"
     "gcloud * list *" "gcloud * describe *" "gcloud config list *" "gcloud auth list *"
-    # Our own tools: links, /add-dir, secrets by name, and the Neovim skills' scripts.
-    "nvim-link *" "oc-add-dir *" "oc-secret *" "oc-usage *" "*/handoff.sh *" "*/find.sh *"
+    # Our own tools: links, add-dir, secrets by name, and the Neovim skills' scripts.
+    "nvim-link *" "add-dir *" "oc-add-dir *" "oc-secret *" "oc-usage *" "*/handoff.sh *" "*/find.sh *"
     # Rex, short of running something: split and send can start any command, so they ask.
     "rex whoami *" "rex capture *" "rex wait *" "rex block inspect *" "rex block ls *"
     "rex block rename *" "rex block close *" "rex session rename *" "rex hosts *"
@@ -61,6 +63,8 @@ let
     "*-auto-approve*" "*-lock=false*" "*--no-verify*"
     "git push --force*" "git push -f*" "git push * --force*" "git push * -f*"
   ];
+  # find is read-only except for these, which go back to asking.
+  findActions = [ "find * -delete*" "find * -exec*" "find * -execdir*" "find * -ok*" "find * -fprint*" ];
   credentials = [
     "gcloud auth print-*" "gcloud auth application-default print-*" "gcloud * print-*-token*"
     "aws configure get*" "aws configure export-credentials*" "gh auth token*"
@@ -72,6 +76,7 @@ let
   permissions =
     shell "ask" [ "*" ]
     ++ shell "allow" readOnly
+    ++ shell "ask" findActions
     ++ shell "ask" (map (p: "*${lib.removePrefix "*" p}*") secretFiles)
     ++ shell "deny" (live ++ credentials)
     ++ file "read" "ask" (secretFiles ++ [ "~/.kube/*" "~/.docker/config.json" ])
@@ -104,12 +109,12 @@ let
     update = "disable";
     # Exa answers without a key. With no provider set, websearch stops to ask for one.
     websearch.provider = "exa";
-    # Like Claude Code's /add-dir: oc-add-dir adds the folder as a project reference (see
-    # opencode/oc_add_dir.py), which OpenCode reloads mid-session.
-    commands.add-dir = {
-      description = "Give this project another folder to work in (a project reference)";
-      template = "Run `oc-add-dir $ARGUMENTS` with the shell tool and report its output in one line. Do nothing else.";
-    };
+    # Like Claude Code's /add-dir: type `!add-dir` in mini for a fuzzy picker of the folders
+    # zoxide knows (in a pane below), or `!add-dir WORDS` for the best match, like `z`. It runs
+    # straight away in OpenCode's shell, with no model turn, and adds the folder as a project
+    # reference, which OpenCode reloads mid-session (opencode/oc_add_dir.py). Mini can't
+    # complete paths outside the project, and custom slash commands always go through the
+    # model, so a /add-dir command would be a slow, paid turn without completion.
     # Compact automatically (in the background, before it's needed) once a session is
     # within 20% of the model's window: about 800k tokens on DeepSeek's 1M.
     compaction = {
@@ -219,6 +224,10 @@ let
     ln -s ${oc} $out/bin/opencode-full
     ln -s ${timer}/bin/oc-timer $out/bin/oc-timer
   '';
+  addDir = pkgs.writeShellScriptBin "add-dir" ''
+    export PATH=${lib.makeBinPath [ pkgs.git pkgs.zoxide pkgs.fzf ]}:$PATH
+    exec ${pkgs.python3}/bin/python3 -I ${./opencode/oc_add_dir.py} "$@"
+  '';
   timer = pkgs.writeShellScriptBin "oc-timer" ''
     export PATH=${cli}/bin:$PATH
     exec ${pkgs.python3}/bin/python3 -I ${./opencode/oc_timer.py} "$@"
@@ -226,7 +235,7 @@ let
 in
 {
   # `oc-usage [DAYS]`: the active key's spend and limit, the account's balance, and
-  # OpenCode's token, cache and cost totals (today by default). `oc-add-dir`: see above.
+  # OpenCode's token, cache and cost totals (today by default). `add-dir`: see above.
   # `oc-secret NAME`: store a key OpenCode's shell can use as $NAME but never sees.
   home.packages = [
     opencode
@@ -234,10 +243,8 @@ in
       export PATH=${cli}/bin:$PATH
       exec ${pkgs.python3}/bin/python3 -I ${./opencode/oc_usage.py} "$@"
     '')
-    (pkgs.writeShellScriptBin "oc-add-dir" ''
-      export PATH=${pkgs.git}/bin:$PATH
-      exec ${pkgs.python3}/bin/python3 -I ${./opencode/oc_add_dir.py} "$@"
-    '')
+    addDir
+    (pkgs.runCommand "oc-add-dir" { } "mkdir -p $out/bin; ln -s ${addDir}/bin/add-dir $out/bin/oc-add-dir")
     (pkgs.writeShellScriptBin "oc-secret" ''
       export PATH=${cli}/bin:$PATH OC_SECRET_BIN=$0
       exec ${pkgs.python3}/bin/python3 -I ${./opencode/oc_secret.py} "$@"
