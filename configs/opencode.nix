@@ -169,8 +169,8 @@ let
 
   system = pkgs.stdenv.hostPlatform.system;
   upstream = inputs.opencode.packages.${system}.opencode;
-  opencode = pkgs.symlinkJoin {
-    name = "opencode-${upstream.version}";
+  cli = pkgs.symlinkJoin {
+    name = "opencode-cli-${upstream.version}";
     paths = [ upstream ];
     nativeBuildInputs = [ pkgs.makeWrapper ];
     postBuild = ''
@@ -181,49 +181,57 @@ let
         --set OPENCODE_DISABLE_AUTOUPDATE 1
     '';
   };
-  oc = "${opencode}/bin/opencode";
+  oc = "${cli}/bin/opencode";
+
+  # `opencode` itself. Plain (or with only flags: -c, -s, -m, ...) it opens `opencode mini`, the
+  # inline interface like Pi or Claude Code; subcommands (auth, run, stats, ...) pass through,
+  # and `opencode-full` is the full-screen one with tabs and side panels. A script rather than
+  # a shell function, so bash (the desktop), zsh and Rex's restore (`opencode --session <id>`)
+  # all get it. Mini runs with oc-timer beside it, so it needs the session ID up front: a new
+  # one gets an ID made here, -c becomes this folder's newest session, -s is kept. --fork makes
+  # its ID inside OpenCode, so it runs without the timer.
+  launcher = pkgs.writeShellScript "opencode" ''
+    if [ $# -gt 0 ] && [ "''${1#-}" = "$1" ]; then exec ${oc} "$@"; fi
+    all=("$@") sid= cont= rest=()
+    while [ $# -gt 0 ]; do
+      case $1 in
+        -s|--session) sid=$2; shift 2; continue ;;
+        --session=*) sid=''${1#*=} ;;
+        -c|--continue) cont=1 ;;
+        --fork) exec ${oc} mini "''${all[@]}" ;;
+        *) rest+=("$1") ;;
+      esac
+      shift
+    done
+    if [ -z "$sid" ] && [ -n "$cont" ]; then
+      sid=$(${oc} session list -n 1 --format json 2>/dev/null | ${pkgs.jq}/bin/jq -r '.[0].id // empty')
+    fi
+    [ -n "$sid" ] || sid="ses_oc$(date +%s)$RANDOM$RANDOM"
+    ${timer}/bin/oc-timer "$sid" &
+    timer=$!
+    trap 'kill $timer 2>/dev/null' EXIT
+    trap ':' INT
+    ${oc} mini --session "$sid" "''${rest[@]}"
+  '';
+  opencode = pkgs.runCommand "opencode-${upstream.version}" { } ''
+    mkdir -p $out/bin
+    ln -s ${launcher} $out/bin/opencode
+    ln -s ${oc} $out/bin/opencode-full
+    ln -s ${timer}/bin/oc-timer $out/bin/oc-timer
+  '';
+  timer = pkgs.writeShellScriptBin "oc-timer" ''
+    export PATH=${cli}/bin:$PATH
+    exec ${pkgs.python3}/bin/python3 -I ${./opencode/oc_timer.py} "$@"
+  '';
 in
 {
-  # Plain `opencode` (or with only flags: -c, -p, -m, ...) opens `opencode mini`, the inline
-  # interface like Pi or Claude Code, not the full-screen one with tabs and side panels.
-  # Subcommands (auth, run, stats, ...) pass through. `command opencode` gets the full one.
-  # Mini runs with oc-timer beside it, so it needs to know the session ID up front: a new one
-  # gets an ID made here, -c becomes this folder's newest session, -s is kept. --fork makes
-  # its ID inside OpenCode, so it runs without the timer.
-  programs.zsh.initContent = ''
-    opencode() {
-      if [[ $# -gt 0 && $1 != -* ]]; then ${oc} "$@"; return; fi
-      local -a args=("$@") rest=()
-      local sid= cont= i=1
-      while (( i <= $#args )); do
-        case $args[i] in
-          -s|--session) sid=$args[i+1]; (( i += 2 )); continue ;;
-          --session=*) sid=''${args[i]#*=} ;;
-          -c|--continue) cont=1 ;;
-          --fork) sid=fork ;;
-          *) rest+=("$args[i]") ;;
-        esac
-        (( i++ ))
-      done
-      if [[ $sid == fork ]]; then ${oc} mini "$@"; return; fi
-      if [[ -z $sid && -n $cont ]]; then
-        sid=$(${oc} session list -n 1 --format json 2>/dev/null | ${pkgs.jq}/bin/jq -r '.[0].id // empty')
-        [[ -z $sid ]] && { ${oc} mini "$@"; return; }
-      fi
-      [[ -z $sid ]] && sid="ses_oc$(date +%s)$RANDOM$RANDOM"
-      oc-timer "$sid" &!
-      local timer=$!
-      { ${oc} mini --session "$sid" "''${rest[@]}" } always { kill $timer 2>/dev/null }
-    }
-  '';
-
   # `oc-usage [DAYS]`: the active key's spend and limit, the account's balance, and
   # OpenCode's token, cache and cost totals (today by default). `oc-add-dir`: see above.
   # `oc-secret NAME`: store a key OpenCode's shell can use as $NAME but never sees.
   home.packages = [
     opencode
     (pkgs.writeShellScriptBin "oc-usage" ''
-      export PATH=${opencode}/bin:$PATH
+      export PATH=${cli}/bin:$PATH
       exec ${pkgs.python3}/bin/python3 -I ${./opencode/oc_usage.py} "$@"
     '')
     (pkgs.writeShellScriptBin "oc-add-dir" ''
@@ -231,12 +239,14 @@ in
       exec ${pkgs.python3}/bin/python3 -I ${./opencode/oc_add_dir.py} "$@"
     '')
     (pkgs.writeShellScriptBin "oc-secret" ''
-      export PATH=${opencode}/bin:$PATH OC_SECRET_BIN=$0
+      export PATH=${cli}/bin:$PATH OC_SECRET_BIN=$0
       exec ${pkgs.python3}/bin/python3 -I ${./opencode/oc_secret.py} "$@"
     '')
-    (pkgs.writeShellScriptBin "oc-timer" ''
-      export PATH=${opencode}/bin:$PATH
-      exec ${pkgs.python3}/bin/python3 -I ${./opencode/oc_timer.py} "$@"
-    '')
-  ];
+  ]
+  # Code links (instructions.md): the Mac gets nvim-link from configs/nvim-open with Rex;
+  # elsewhere only the printer is needed, as clicks are handled on the Mac.
+  ++ lib.optional pkgs.stdenv.isLinux (pkgs.writeShellScriptBin "nvim-link" ''
+    export PATH="${lib.makeBinPath [ pkgs.jq ]}:$PATH"
+    exec ${pkgs.bash}/bin/bash ${./nvim-open/nvim-link.sh} "$@"
+  '');
 }

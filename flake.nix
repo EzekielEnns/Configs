@@ -174,6 +174,7 @@
             hmImports = [
               ./configs/users.nix
               ./configs/agents.nix
+              ./configs/opencode.nix
               ./configs/board-desktop.nix
             ];
             # Rex Linux server: on once the `rex` input above is uncommented.
