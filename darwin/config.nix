@@ -122,6 +122,8 @@
       # (see modules/nvim.nix); the editor tools come from `go-tools-install`.
       "go"
       "golangci-lint"
+      # OpenCode (configs/opencode.nix): Homebrew has new releases days before nixpkgs.
+      "opencode"
     ];
   };
 }
