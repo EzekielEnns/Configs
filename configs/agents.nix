@@ -385,6 +385,8 @@ in
     # Python's pip only where no venv or python is ahead of it on PATH: none is, today.)
     (pkgs.writeShellScriptBin "piw" ''exec ${piCli}/bin/pi --work "$@"'')
     (pkgs.writeShellScriptBin "pip" ''exec ${piCli}/bin/pi --personal "$@"'')
+    # oc2pi SESSION_ID: carry an OpenCode session on in Pi (configs/oc2pi).
+    (pkgs.writeShellScriptBin "oc2pi" ''exec ${pkgs.python3}/bin/python3 -I ${./oc2pi/oc2pi.py} "$@"'')
     checkrefs
     piStats
     poi
