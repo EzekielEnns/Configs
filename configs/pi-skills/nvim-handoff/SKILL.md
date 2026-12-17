@@ -9,8 +9,8 @@ description: Hand a file edit or secrets to the user in Neovim. Opens their Neov
 H=~/.pi/agent/skills/nvim-handoff/handoff.sh
 ```
 
-Run each command below **in the foreground, with bash (Pi's bash has no default
-timeout)**. The command itself waits for the user. Don't use a background job or a
+Run each command below **in the foreground, with bash (it waits for the user and is
+exempt from the bash timeout)**. The command itself waits for the user. Don't use a background job or a
 polling loop, and don't end your turn while it runs.
 
 ## A change for them to save: `edit`

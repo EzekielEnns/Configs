@@ -22,7 +22,7 @@ pane, never in the agent's own shell, and never try to get around the prompt.
    as the desktop rebuild does. It prints the new block's ID. Tell Zeek: "rebuild running below; touch the
    sensor when sudo asks."
 3. Wait for it: `rex wait -s "$REX_SESSION" BLOCK --for 20m` returns the rebuild's exit
-   status (it can take minutes; Pi's bash has no default timeout, so just wait). Then read the end with
+   status (it can take minutes; `rex wait` is exempt from the bash timeout, so just wait). Then read the end with
    `rex capture -s "$REX_SESSION" -b BLOCK | tail -40`.
 4. Report: success or the actual error lines. On an evaluation error, fix it and go
    back to step 2. Don't retry a failure blindly.

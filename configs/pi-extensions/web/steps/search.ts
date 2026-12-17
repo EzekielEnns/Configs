@@ -53,7 +53,13 @@ async function brave(query: string, max: number, signal: AbortSignal): Promise<R
 	const url = new URL("https://api.search.brave.com/res/v1/web/search");
 	url.searchParams.set("q", query);
 	url.searchParams.set("count", String(Math.min(max, 20)));
-	const res = await fetch(url, { signal, headers: { Accept: "application/json", "X-Subscription-Token": key } });
+	const get = () => fetch(url, { signal, headers: { Accept: "application/json", "X-Subscription-Token": key } });
+	let res = await get();
+	// Brave's plan allows about one request a second; parallel searches get a 429. Wait, retry once.
+	if (res.status === 429) {
+		await new Promise((r) => setTimeout(r, 1100 + Math.random() * 400));
+		res = await get();
+	}
 	if (!res.ok) throw new Error(`Brave: HTTP ${res.status}`);
 	const data: any = await res.json();
 	const strip = (s: unknown) => clean(String(s ?? "").replace(/<[^>]+>/g, ""));

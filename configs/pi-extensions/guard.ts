@@ -17,6 +17,9 @@
  * desktop gateway, the only host it can reach). If it can't be reached,
  * risky-looking commands ask (home) or are blocked (sandbox) and the rest pass.
  *
+ * Bash commands get a 5-minute timeout unless the model sets one (PI_BASH_TIMEOUT), except those
+ * that wait for the user on purpose (rex wait, the Neovim handoff).
+ *
  * Without a UI (`pi -p`, sub-agents), "ask" means blocked. A block steers the model to another
  * way; 3 blocks in a row or 20 in a run stop a run that has no UI. Decisions are logged to
  * ~/.pi/guard.log (home) or $PI_SANDBOX_JOB/.sandbox/guard.log (sandbox).
@@ -31,6 +34,8 @@ const JOB = process.env.PI_SANDBOX_JOB ?? process.cwd();
 const JEV_MODEL = process.env.PI_GUARD_JEV_MODEL ?? "typesafe/jev-1.14";
 // The sandbox only reaches the desktop gateway, so there Jev goes through its pass-through.
 const JEV_URL = process.env.PI_GUARD_JEV_URL ?? "http://desktop:4000/openrouter/decisions";
+const BASH_TIMEOUT = Number(process.env.PI_BASH_TIMEOUT) || 300; // seconds, when the model sets none
+const WAITS_FOR_USER = /\brex\s+wait\b|handoff\.sh\b|\bread\s+-/;
 const LOG = MODE === "sandbox" ? join(JOB, ".sandbox", "guard.log") : join(homedir(), ".pi", "guard.log");
 
 // Every segment of the command starts with one of these and has no write redirection.
@@ -200,6 +205,12 @@ export default function (pi: ExtensionAPI) {
 	};
 
 	pi.on("tool_call", async (event, ctx) => {
+		// Pi's bash has no default timeout: a hung `docker run` held a whole turn (and the web
+		// searches beside it) for 11 minutes. Commands that wait for the user on purpose keep none.
+		if (event.toolName === "bash") {
+			const input = event.input as { command?: string; timeout?: number };
+			if (input.timeout === undefined && !WAITS_FOR_USER.test(input.command ?? "")) input.timeout = BASH_TIMEOUT;
+		}
 		const v = await decide(event, ctx);
 		if (!v) return;
 		const what = event.toolName === "bash" ? String((event.input as { command?: string }).command ?? "") : `${event.toolName} ${JSON.stringify(event.input).slice(0, 200)}`;

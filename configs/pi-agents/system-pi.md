@@ -4,6 +4,9 @@
   a task spans several repos, just use their absolute paths.
 - Skills: check your skills list before doing something by hand. The Rex, Neovim
   (nvim-find, nvim-handoff), rebuild and poi skills cover most of this machine's tooling.
+- Shell commands stop after 5 minutes unless you pass bash's `timeout` (in seconds). Set a
+  longer one for builds and test suites that need it, and a short one for anything that may
+  hang (docker, network calls, servers): a hung command holds up everything else in the turn.
 - Work tools (Linear, Notion, Granola, the notes vault) are MCP servers. Find their tools
   with search when a task needs them; don't guess tool names.
 
