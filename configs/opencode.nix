@@ -52,12 +52,48 @@ in
     };
   };
 
+  # Settings for the interface (cli.json). Mini has no running timer, so show each tool call
+  # as it starts (hidden by default) and keep the per-turn duration line in scrollback.
+  xdg.configFile."opencode/cli.json" = {
+    force = true;
+    text = builtins.toJSON {
+      mini = {
+        tools = "show";
+        turn_summary = "show";
+      };
+    };
+  };
+
   # Plain `opencode` (or with only flags: -c, -p, -m, ...) opens `opencode mini`, the inline
   # interface like Pi or Claude Code, not the full-screen one with tabs and side panels.
   # Subcommands (auth, run, stats, ...) pass through. `command opencode` gets the full one.
+  # Mini runs with oc-timer beside it, so it needs to know the session ID up front: a new one
+  # gets an ID made here, -c becomes this folder's newest session, -s is kept. --fork makes
+  # its ID inside OpenCode, so it runs without the timer.
   programs.zsh.initContent = ''
     opencode() {
-      if [[ $# -eq 0 || $1 == -* ]]; then command opencode mini "$@"; else command opencode "$@"; fi
+      if [[ $# -gt 0 && $1 != -* ]]; then command opencode "$@"; return; fi
+      local -a args=("$@") rest=()
+      local sid= cont= i=1
+      while (( i <= $#args )); do
+        case $args[i] in
+          -s|--session) sid=$args[i+1]; (( i += 2 )); continue ;;
+          --session=*) sid=''${args[i]#*=} ;;
+          -c|--continue) cont=1 ;;
+          --fork) sid=fork ;;
+          *) rest+=("$args[i]") ;;
+        esac
+        (( i++ ))
+      done
+      if [[ $sid == fork ]]; then command opencode mini "$@"; return; fi
+      if [[ -z $sid && -n $cont ]]; then
+        sid=$(command opencode session list -n 1 --format json 2>/dev/null | ${pkgs.jq}/bin/jq -r '.[0].id // empty')
+        [[ -z $sid ]] && { command opencode mini "$@"; return; }
+      fi
+      [[ -z $sid ]] && sid="ses_oc$(date +%s)$RANDOM$RANDOM"
+      oc-timer "$sid" &!
+      local timer=$!
+      { command opencode mini --session "$sid" "''${rest[@]}" } always { kill $timer 2>/dev/null }
     }
   '';
 
@@ -65,5 +101,6 @@ in
   # OpenCode's token, cache and cost totals (today by default).
   home.packages = [
     (pkgs.writeShellScriptBin "oc-usage" ''exec ${pkgs.python3}/bin/python3 -I ${./opencode/oc_usage.py} "$@"'')
+    (pkgs.writeShellScriptBin "oc-timer" ''exec ${pkgs.python3}/bin/python3 -I ${./opencode/oc_timer.py} "$@"'')
   ];
 }
