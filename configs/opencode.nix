@@ -52,6 +52,15 @@ in
     };
   };
 
+  # Plain `opencode` (or with only flags: -c, -p, -m, ...) opens `opencode mini`, the inline
+  # interface like Pi or Claude Code, not the full-screen one with tabs and side panels.
+  # Subcommands (auth, run, stats, ...) pass through. `command opencode` gets the full one.
+  programs.zsh.initContent = ''
+    opencode() {
+      if [[ $# -eq 0 || $1 == -* ]]; then command opencode mini "$@"; else command opencode "$@"; fi
+    }
+  '';
+
   # `oc-usage [DAYS]`: the active key's spend and limit, the account's balance, and
   # OpenCode's token, cache and cost totals (today by default).
   home.packages = [

@@ -32,7 +32,7 @@ return {
 		vim.g.opencode_opts = {
 			server = {
 				start = function()
-					vim.system({ "rex", "split", "--split=right", "--cwd", vim.fn.getcwd(), "--", "opencode" })
+					vim.system({ "rex", "split", "--split=right", "--cwd", vim.fn.getcwd(), "--", "opencode", "mini" })
 				end,
 			},
 		}
