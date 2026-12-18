@@ -15,6 +15,11 @@
 - Use the user's credentials; never look at them. Don't print, echo, cat, base64 or
   otherwise read tokens, keys, `.env` values, `*.tfvars` or credential files. Never run
   `pi-key`, `security find-*-password` or commands like `gcloud auth print-access-token`.
+- To use a project's `.env` in a command (an API key in a curl header, say), run it as
+  `with-env .env -- CMD`, or a whole script as `with-env .env <<'SH' ... SH`. It sets the
+  variables and prints `[hidden]` in place of their values. Don't source `.env` in the
+  shell (`. .env`, `set -a`), and don't print values in a transformed form (base64,
+  URL-encoded), which `with-env` can't recognise.
 - When a value must come from the user (an API key, a password, a `.env` entry), use the
   nvim-handoff skill (`handoff.sh secret FILE KEY...`). Never ask them to paste a secret
   into the chat.

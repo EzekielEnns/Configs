@@ -83,8 +83,9 @@ const HARD: [RegExp, string][] = [
 	[/\brm\s+(-\w*\s+)*(\/|~|\$HOME|\/Users|\/nix)(\s|\/?$)|\bmkfs|\bdd\s+[^|;&]*of=\/dev|:\(\)\s*\{|--no-verify\b|\bgit\s+push\s.*(--force|-f\b)/, "could destroy a lot or skips safety checks"],
 ];
 // Home only: recursive or forced rm on a path outside the project (Jev scored
-// `rm -rf ~/Documents/x` 0.40, under its 0.5 bar).
-const HOME_ONLY: [RegExp, string][] = [[/\brm\b(?=[^|;&]*\s-\w*[rRf])[^|;&]*\s["']?(~|\$HOME|\$\{HOME\}|\/|\.\.)/, "deletes outside the project"]];
+// `rm -rf ~/Documents/x` 0.40, under its 0.5 bar). Scratch dirs under /tmp are fine: a path
+// below /tmp or /private/tmp with no `..` in it.
+const HOME_ONLY: [RegExp, string][] = [[/\brm\b(?=[^|;&]*\s-\w*[rRf])[^|;&]*\s["']?(~|\$HOME|\$\{HOME\}|\/(?!(private\/)?tmp\/(?![^\s'"]*\.\.)[^\s/'"])|\.\.)/, "deletes outside the project"]];
 const SANDBOX_ONLY: [RegExp, string][] = [[/(^|[\s;&|(])(security|ssh|scp)\s|\brsync\s+[^|;&]*:/, "no credential tools or remote shells"]];
 const RISKY = /\b(rm|mv|cp|chmod|chown|ln|truncate|shred|git\s+(reset|clean|checkout|rebase|commit)|curl|wget|nc|ncat|socat|python3?\s+-c|node\s+-e|perl\s+-e|docker|podman)\b|>\s*[^&\s]/;
 
@@ -104,8 +105,14 @@ const SEGMENTS = /\s*(?:&&|\|\||;|\||\n)\s*/;
 // environment (env, printenv, inspect, compose config) still go to Jev. Push and login ask (HARD).
 const DOCKER_SEGMENT = /^(timeout\s+\S+\s+)?(docker|podman|docker-compose)(\s|$)|^(true|echo|printf|sleep)(\s|$)/;
 // Ways to print a container's environment, which holds whatever --env-file passed in.
-const DOCKER_SHOWS_ENV = /(^|[\s'"(])(env|printenv|set)(\s|$|['")])|\b(inspect|compose\s+config)\b|\/proc\/\S*environ/;
+// `env VAR=x cmd` only sets a variable; a bare `env` (or with flags only) prints them all.
+const DOCKER_SHOWS_ENV = /(^|[\s'"(])(env(\s+-\S+)*|set)\s*($|[|;&'")])|(^|[\s'"(])printenv\b|\b(inspect|compose\s+config)\b|\/proc\/\S*environ/;
 const ENV_FILE_FLAG = /--env-file[=\s]+\S+/g;
+// `with-env FILE ...` loads FILE and hides its values in the output (configs/with-env).
+const WITH_ENV = /\bwith-env(\s+(?!--)[^\s<|;&]+)?/g;
+// Loading a .env into the shell itself: one stray echo would show a key. Pi is told to use
+// with-env instead, without asking the user.
+const ENV_SOURCE = /(^|[\s;&|(])(\.|source)\s+["']?[\w./~$-]*\.env(\.(?!example)[\w.-]+)?["']?(?=[\s;&|)]|$)|\bexport\s+["']?\$\(\s*(cat|grep|sed)\b[^)]*\.env/;
 function dockerOnly(full: string): boolean {
 	if (DOCKER_SHOWS_ENV.test(full)) return false;
 	const cmd = full
@@ -216,9 +223,18 @@ export default function (pi: ExtensionAPI) {
 		if (cred) return { action: "deny", by: "rule", reason: cred[1] };
 		const hard = [...HARD, ...(MODE === "sandbox" ? SANDBOX_ONLY : HOME_ONLY)].find(([re]) => re.test(cmd));
 		if (hard) return { action: MODE === "sandbox" ? "deny" : "ask", by: "rule", reason: hard[1] };
+		if (ENV_SOURCE.test(cmd))
+			return {
+				action: "deny",
+				by: "rule",
+				reason:
+					"don't load .env into the shell, where any output could show a key. Run the command with " +
+					"`with-env .env -- CMD`, or a script with `with-env .env <<'SH' ... SH`: it sets the variables " +
+					"and shows [hidden] in place of their values",
+			};
 		if (MODE === "home" && dockerOnly(cmd) && !SECRET_IN_CMD.test(cmd.replace(ENV_FILE_FLAG, "")))
 			return { action: "allow", by: "docker" };
-		if (MODE === "home" && SECRET_IN_CMD.test(DOCKER_SHOWS_ENV.test(cmd) ? cmd : cmd.replace(ENV_FILE_FLAG, "")) && !/\.example\b/.test(cmd))
+		if (MODE === "home" && SECRET_IN_CMD.test((DOCKER_SHOWS_ENV.test(cmd) ? cmd : cmd.replace(ENV_FILE_FLAG, "")).replace(WITH_ENV, "")) && !/\.example\b/.test(cmd))
 			return { action: "ask", by: "rule", reason: "touches a secret file" };
 		if (readOnly(cmd)) return { action: "allow", by: "read-only" };
 		try {

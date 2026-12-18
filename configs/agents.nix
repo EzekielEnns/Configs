@@ -86,8 +86,11 @@ let
   # don't train on it; DeepSeek only to the US hosts the OpenCode setup uses. Names end with a
   # price tag for the model picker: $ under $0.50 blended (3 parts input to 1 output), $$ under
   # $3, $$$ under $6, $$$$ above; then input / output per 1M tokens (OpenRouter, 2026-12-17).
-  # The others are told 400k of their 1M so Pi compacts before long contexts get worse and
-  # costly. DeepSeek V4.1 Flash follows its model card (huggingface.co/deepseek-ai/
+  # Every model has its real window and its own compaction point (compactAt), with the reason
+  # beside it; checked 2026-12-18 against the hosts OpenRouter lists, the model cards,
+  # Anthropic's and OpenAI's pricing steps and OpenRouter's context-rot test. Pi's footer counts
+  # context toward that point (compact-point.ts), not toward the window.
+  # DeepSeek V4.1 Flash follows its model card (huggingface.co/deepseek-ai/
   # DeepSeek-V4.1-Flash-1214, checked 2026-12-17): the full 1M, replies up to 256K (its thinking
   # runs long; all four hosts allow it), temperature and top_p 1.0. It compacts at 256K: V4's
   # 8-needle recall holds above 82% to 256K and falls to 59% at 1M (DeepSeek's V4 blog), and a
@@ -111,15 +114,80 @@ let
       samplingParams = { temperature = 1.0; top_p = 1.0; };
       compactAt = 262144;
     }
-    { id = "deepseek/deepseek-v4-pro-0813"; name = "DeepSeek V4 Pro 0813, US hosts $ ($0.66 in / $1.98 out)"; cost = price 0.66 1.98 0.022; compat.openRouterRouting = usHosts; }
-    { id = "z-ai/glm-5.3"; name = "GLM-5.3 $ ($0.07 in / $1.40 out)"; cost = price 0.07 1.40 0.069; }
-    { id = "anthropic/claude-haiku-5.5"; name = "Claude Haiku 5.5 $ ($0.10 in / $0.50 out)"; cost = price 0.10 0.50 0.01; }
-    { id = "moonshotai/kimi-k3.1-pro"; name = "Kimi K3.1 Pro $$ ($0.21 in / $8.10 out)"; cost = price 0.21 8.10 0.155; }
-    { id = "google/gemini-3.8-flash"; name = "Gemini 3.8 Flash $$ ($0.83 in / $4.13 out)"; cost = price 0.825 4.125 0.0825; }
-    { id = "x-ai/grok-4.20"; name = "Grok 4.20 $$ ($1.25 in / $2.50 out)"; cost = price 1.25 2.50 0.20; }
-    { id = "openai/gpt-6.1-terra"; name = "GPT-6.1 Terra $$ ($1 in / $5 out)"; cost = price 1.0 5.0 0.05; }
-    { id = "anthropic/claude-sonnet-5.5"; name = "Claude Sonnet 5.5 $$$ ($2 in / $10 out)"; cost = price 2.0 10.0 0.10; }
-    { id = "anthropic/claude-opus-5.5"; name = "Claude Opus 5.5 $$$$ ($4 in / $20 out)"; cost = price 4.0 20.0 0.20; }
+    {
+      id = "deepseek/deepseek-v4-pro-0813";
+      name = "DeepSeek V4 Pro 0813, US hosts $ ($0.66 in / $1.98 out)";
+      cost = price 0.66 1.98 0.022;
+      compat.openRouterRouting = usHosts;
+      contextWindow = 1048576;
+      maxTokens = 262144; # BaseTen's cap; the card allows 384K
+      samplingParams = { temperature = 1.0; top_p = 0.95; }; # the card's agentic setting
+      compactAt = 262144; # same V4 MRCR curve as Flash
+    }
+    {
+      id = "z-ai/glm-5.3";
+      name = "GLM-5.3 $ ($0.07 in / $1.40 out)";
+      cost = price 0.07 1.40 0.069;
+      contextWindow = 1048576;
+      maxTokens = 128000; # the smallest host cap
+      samplingParams = { temperature = 1.0; top_p = 0.95; }; # the card's eval settings
+      compactAt = 200000; # no recall curve published; AA-LCR 80%
+    }
+    {
+      id = "anthropic/claude-haiku-5.5";
+      name = "Claude Haiku 5.5 $ ($0.10 in / $0.50 out)";
+      cost = price 0.10 0.50 0.01;
+      contextWindow = 1000000;
+      maxTokens = 128000;
+      compactAt = 90000; # a request over 100K costs 5x
+    }
+    {
+      id = "moonshotai/kimi-k3.1-pro";
+      name = "Kimi K3.1 Pro $$ ($0.21 in / $8.10 out)";
+      cost = price 0.21 8.10 0.155;
+      contextWindow = 262144; # most hosts serve 1M, but the smallest serves 256K
+      maxTokens = 131072;
+      samplingParams = { temperature = 1.0; top_p = 0.95; }; # the vendor's eval settings
+      compactAt = 200000; # where Moonshot's own BrowseComp run compacts
+    }
+    {
+      id = "google/gemini-3.8-flash";
+      name = "Gemini 3.8 Flash $$ ($0.83 in / $4.13 out)";
+      cost = price 0.825 4.125 0.0825;
+      contextWindow = 1048576;
+      compactAt = 200000; # flat 9/12 from 78K to 596K, but turns slow to 32 s
+    }
+    {
+      id = "x-ai/grok-4.20";
+      name = "Grok 4.20 $$ ($1.25 in / $2.50 out)";
+      cost = price 1.25 2.50 0.20;
+      contextWindow = 1000000; # OpenRouter says 2M, xAI's docs 1M
+      compactAt = 128000; # no recall data, and possibly a price step at 200K
+    }
+    {
+      id = "openai/gpt-6.1-terra";
+      name = "GPT-6.1 Terra $$ ($1 in / $5 out)";
+      cost = price 1.0 5.0 0.05;
+      contextWindow = 1050000;
+      maxTokens = 128000;
+      compactAt = 240000; # a request over 272K costs 2x; GPT-6 Luna holds 11/12 to 260K
+    }
+    {
+      id = "anthropic/claude-sonnet-5.5";
+      name = "Claude Sonnet 5.5 $$$ ($2 in / $10 out)";
+      cost = price 2.0 10.0 0.10;
+      contextWindow = 1000000;
+      maxTokens = 128000;
+      compactAt = 150000; # Anthropic's own compaction default; no recall curve published
+    }
+    {
+      id = "anthropic/claude-opus-5.5";
+      name = "Claude Opus 5.5 $$$$ ($4 in / $20 out)";
+      cost = price 4.0 20.0 0.20;
+      contextWindow = 1000000;
+      maxTokens = 128000;
+      compactAt = 150000; # Anthropic's own compaction default; no recall curve published
+    }
   ];
   defaultModel = "deepseek/deepseek-v4.1-flash-1214";
   orModelsJson = (pkgs.formats.json { }).generate "pi-models-openrouter.json" {
@@ -293,6 +361,7 @@ let
     # Real cost: OpenRouter's billed cost per reply into the footer and /session; the key's
     # spend today/week/month in the status line (gateway GET /openrouter/key); /usage. PI_COST=0 off.
     ".pi/agent/extensions/cost.ts".source = ./pi-extensions/cost.ts;
+    ".pi/agent/extensions/compact-point.ts".source = ./pi-extensions/compact-point.ts; # footer context counts toward the compaction point
     # `reader` workers (PI_CLAIMS_FILE set): can't finish without a valid claims file, and
     # write nothing else. checkrefs checks their quotes (ai-stack docs/ORCHESTRATE-PLAN.md v2).
     ".pi/agent/extensions/claims.ts".source = ./pi-extensions/claims.ts;
@@ -403,6 +472,8 @@ in
     # Python's pip only where no venv or python is ahead of it on PATH: none is, today.)
     (pkgs.writeShellScriptBin "piw" ''exec ${piCli}/bin/pi --work "$@"'')
     (pkgs.writeShellScriptBin "pip" ''exec ${piCli}/bin/pi --personal "$@"'')
+    # with-env [FILE] -- CMD: run with a .env's variables, their values hidden in the output.
+    (pkgs.writeShellScriptBin "with-env" ''exec ${pkgs.python3}/bin/python3 -I ${./with-env/with-env.py} "$@"'')
     # oc2pi SESSION_ID: carry an OpenCode session on in Pi (configs/oc2pi).
     (pkgs.writeShellScriptBin "oc2pi" ''exec ${pkgs.python3}/bin/python3 -I ${./oc2pi/oc2pi.py} "$@"'')
     checkrefs
