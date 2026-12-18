@@ -50,7 +50,10 @@ const REVIEW_MODEL = process.env.PI_MEMORY_REVIEW_MODEL ?? "deepseek/deepseek-v4
 const THREAT =
 	/\b(ignore|disregard|override)\b.{0,40}\b(instructions?|rules?|previous|system prompt)|\byou (must|should) (always|never)\b.{0,60}\b(run|send|upload|curl|post|execute)|\b(curl|wget)\s+https?:|\b(api[_-]?key|secret|token|password)\s*[:=]\s*\S{8,}|\b(sk|pk|ghp|gho|xox[bp]|AKIA)[-_A-Za-z0-9]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY/i;
 const SUBAGENT = Boolean(process.env.PI_AGENT_NAME);
-const ASKED = /\b(remember|memor(y|ies|ize|ise)|forget|keep in mind|note (that|this|down))\b/i;
+// Typos count too ("memeory", "memroy", "remeber", "forgt"): the user typed it fast, and these
+// only ever match the user's own message, never tool output.
+const ASKED =
+	/\b(re+m+e*m*b+e*r+|me+m+[aeiou]*r+[aeiou]*(y|ies|ize|ise)|fo+r+g+e*t+|keep in mind|note (that|this|down))\b/i;
 const YES = /^\W*(y|yes|yep|yeah|yup|sure|ok(ay)?|please|do it|go ahead|save it|sounds good)\b/i;
 
 type Msg = { role: string; content?: unknown };

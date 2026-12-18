@@ -337,13 +337,14 @@ let
     (name: lib.nameValuePair ".pi/agent/prompts/${name}.md" { source = "${subagentDir}/prompts/${name}.md"; })
     [ "implement" "implement-and-review" "scout-and-plan" ])
   # Ours (configs/pi-agents): researcher + architect, and the /research and
-  # /research-design-build workflows built on them.
+  # /research-design-build workflows built on them; builder and /handoff, which hands a plan
+  # made in the main session (say on Kimi) to a DeepSeek builder and reviews its work.
   // lib.listToAttrs (map
     (name: lib.nameValuePair ".pi/agent/agents/${name}.md" { source = ./pi-agents/${name}.md; })
-    [ "researcher" "architect" "reader" ])
+    [ "researcher" "architect" "reader" "builder" ])
   // lib.listToAttrs (map
     (name: lib.nameValuePair ".pi/agent/prompts/${name}.md" { source = ./pi-agents/${name}.md; })
-    [ "research" "research-dig" "research-design-build" "lookup" ])
+    [ "research" "research-dig" "research-design-build" "lookup" "handoff" ])
   // {
     ".pi/agent/extensions/subagent/index.ts".source = "${subagentDir}/index.ts";
     ".pi/agent/extensions/subagent/agents.ts".source = "${subagentDir}/agents.ts";

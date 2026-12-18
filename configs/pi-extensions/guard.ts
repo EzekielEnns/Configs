@@ -126,6 +126,21 @@ function dockerOnly(full: string): boolean {
 		.every((seg) => DOCKER_SEGMENT.test(seg.trim()) || READ_ONLY.test(seg.trim()));
 }
 
+// The board (s-chan) is the user's own agent message board: a local socket that forwards to
+// their desktop over Tailscale, not an outside service, so posting to it is safe. Every segment
+// must be a board command or a read-only one; no redirects or command substitution.
+const BOARD_SEGMENT = /^board(\s|$)/;
+function boardOnly(full: string): boolean {
+	if (/`|\$\(/.test(full)) return false; // even inside quotes: "$(...)" still runs
+	const cmd = full
+		.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, "Q")
+		.replace(/\d?>\s*\/dev\/null|2>&1/g, "")
+		.replace(/\\\n/g, " ");
+	if (/[<>`]|\$\(/.test(cmd)) return false;
+	const segs = cmd.split(SEGMENTS).filter(Boolean).map((s) => s.trim());
+	return segs.some((s) => BOARD_SEGMENT.test(s)) && segs.every((s) => BOARD_SEGMENT.test(s) || READ_ONLY.test(s));
+}
+
 function readOnly(full: string): boolean {
 	const cmd = full.replace(/\d?>\s*\/dev\/null|2>&1/g, "");
 	if (/[^>]>[^&>]|>>|\btee\b|`|\$\(/.test(cmd)) return false;
@@ -237,6 +252,7 @@ export default function (pi: ExtensionAPI) {
 		if (MODE === "home" && SECRET_IN_CMD.test((DOCKER_SHOWS_ENV.test(cmd) ? cmd : cmd.replace(ENV_FILE_FLAG, "")).replace(WITH_ENV, "")) && !/\.example\b/.test(cmd))
 			return { action: "ask", by: "rule", reason: "touches a secret file" };
 		if (readOnly(cmd)) return { action: "allow", by: "read-only" };
+		if (MODE === "home" && boardOnly(cmd)) return { action: "allow", by: "board" };
 		try {
 			const j = await askJev(ctx.modelRegistry as Registry, cmd, String(input.description ?? ""), ctx.cwd);
 			if (!j.risky) return { action: "allow", by: j.by };

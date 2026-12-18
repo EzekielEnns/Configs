@@ -386,7 +386,7 @@ async function jevScore(question: string, angle: string, today: string, r: Resul
 		model: JEV_MODEL,
 		state: [
 			`Today is ${today}. Research question: ${question}\nAngle being searched: ${angle}`,
-			`Search result:\nTitle: ${r.title}\nURL: ${r.url}${r.date ? `\nDate: ${r.date}` : ""}\nSnippet: ${r.snippet.slice(0, 400)}`,
+			`Search result:\nTitle: ${r.title}\nURL: ${r.url}${r.date ? `\nDate: ${r.date}` : ""}\nSnippet: ${[r.snippet, ...(r.extra ?? [])].join(" … ").slice(0, 700)}`,
 		],
 		questions: {
 			rel: { type: "score", instructions: "How good is this result to read for the angle?", criteria: RANK_LEVELS },
@@ -461,19 +461,31 @@ export default function (pi: ExtensionAPI) {
 		name: "web_search",
 		label: "Web Search",
 		description:
-			"Search the web. Returns titles, URLs, dates and short snippets. Read the snippets first and only fetch the most promising 1-3 results.",
+			"Search the web. Returns titles, URLs, dates, a snippet and often a few more excerpts from deeper in each page. " +
+			"Read those first and only fetch the most promising 1-3 results. " +
+			'Operators that work: site:example.com, "exact phrase", -exclude, OR, parentheses, intitle:. ' +
+			"inurl: and loc: don't work; for dates use freshness instead of after:/before:.",
 		parameters: Type.Object({
-			query: Type.String({ description: "Search query; add a year or 'latest' for current info" }),
+			query: Type.String({ description: "Search query" }),
 			limit: Type.Optional(Type.Number({ description: "Max results (default 8)" })),
+			freshness: Type.Optional(
+				Type.String({ description: "Only pages from the last day, week, month or year, or a range like 2026-11-01to2026-12-18. Use it for news, releases and 'latest' questions." }),
+			),
 		}),
 		async execute(_id, params) {
-			const results = await search(loadConfig() as SearchConfig, params.query, Math.min(params.limit ?? 8, 10));
+			const results = await search(loadConfig() as SearchConfig, params.query, Math.min(params.limit ?? 8, 10), { freshness: params.freshness });
 			if (!results.length) return text("No results.", { count: 0 });
 			const seen = fetchedUrls();
 			const lines = results.map((r, i) => {
 				const date = r.date ? ` (${r.date})` : "";
 				const mark = seen.has(r.url) ? " [already fetched]" : "";
-				return `${i + 1}. ${r.title}${date}${mark}\n   ${r.url}\n   ${r.snippet.slice(0, 240)}`;
+				// The snippet plus up to ~300 characters of the page's other excerpts.
+				let more = "";
+				for (const e of (r.extra ?? []).map((x) => x.slice(0, 160))) {
+					if (more.length + e.length > 340) break;
+					more += `\n   … ${e}`;
+				}
+				return `${i + 1}. ${r.title}${date}${mark}\n   ${r.url}\n   ${r.snippet.slice(0, 240)}${more}`;
 			});
 			return text(lines.join("\n"), { count: results.length, source: results[0].source });
 		},
