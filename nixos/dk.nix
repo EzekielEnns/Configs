@@ -16,6 +16,7 @@
     # Archnemesis (live architecture diagrams; atlas before the rename), from its public repo.
     # Not pinned: each rebuild (the weekly auto-upgrade too) takes the newest main.
     (builtins.getFlake "github:EzekielEnns/archnemesis").nixosModules.default
+    ./budget.nix # the budget app: its container, folders and HTTPS
     ../modules/notes-sync.nix # the shared notes vault: Syncthing over Tailscale, hourly snapshots
   ];
 
@@ -418,10 +419,10 @@
         };
       };
 
-    # Nightly copies of the sds and workout databases into ~/backups/<app>/, kept 30 days.
+    # Nightly copies of the sds, workout and budget databases into ~/backups/<app>/, kept 30 days.
     # sqlite3 .backup reads a consistent copy while the apps keep running (WAL included).
     systemd.services.app-backups = {
-      description = "Back up the sds and workout databases";
+      description = "Back up the sds, workout and budget databases";
       serviceConfig = {
         Type = "oneshot";
         User = "ezekiel";
@@ -431,7 +432,7 @@
       script = ''
         set -eu
         day=$(date +%F)
-        for app in sds workout; do
+        for app in sds workout budget; do
           dir=/home/ezekiel/backups/$app
           mkdir -p "$dir"
           sqlite3 "/var/lib/$app/$app.db" ".backup '$dir/$app-$day.db'"
