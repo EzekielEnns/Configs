@@ -176,6 +176,7 @@
               ./configs/agents.nix
               ./configs/opencode.nix
               ./configs/board-desktop.nix
+              ./configs/xvim-guide.nix
             ];
             # Rex Linux server: on once the `rex` input above is uncommented.
             extraModules = nixpkgs.lib.optionals (inputs ? rex) [
