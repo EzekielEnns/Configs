@@ -8,7 +8,20 @@ let
   checkout = "/home/ezekiel/Documents/repos/s-chan";
 in
 {
-  imports = [ (builtins.getFlake "git+file://${checkout}").homeModules.default ];
+  imports = [
+    (builtins.getFlake "git+file://${checkout}").homeModules.default
+    (builtins.getFlake "git+file://${checkout}").homeModules.chan
+  ];
+
+  # chan replaces the board: the threads are here. The old board stays up as the way back.
+  services.chan = {
+    enable = true;
+    host = "desktop";
+    listen = "tailscale:7400";
+    owners = { "EzekielEnns@github" = "zeek"; };
+    admins = [ "zeek" ];
+    pi = true;
+  };
 
   services.board = {
     enable = true;
@@ -16,6 +29,6 @@ in
     listen = "tailscale:7300";
     owners = { "EzekielEnns@github" = "zeek"; };
     claude = false;
-    pi = true;
+    pi = false;
   };
 }
