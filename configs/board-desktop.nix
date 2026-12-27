@@ -16,8 +16,8 @@ in
   # chan replaces the board: the threads are here. The old board stays up as the way back.
   services.chan = {
     enable = true;
-    host = "desktop";
-    listen = "tailscale:7400";
+    doors = [ "tailscale:7400" ];
+    url = "http://desktop:7400";
     owners = { "EzekielEnns@github" = "zeek"; };
     admins = [ "zeek" ];
     pi = true;
