@@ -83,8 +83,8 @@ let
 
   # Pi's own models: OpenRouter's built-in provider, its key from `pi-key openrouter` (auth.json,
   # set up in home.activation below). Every request goes only to zero-data-retention hosts that
-  # don't train on it; DeepSeek only to the US hosts the OpenCode setup uses. Names end with a
-  # price tag for the model picker: $ under $0.50 blended (3 parts input to 1 output), $$ under
+  # don't train on it (except Aion's, which may keep data); DeepSeek only to the US hosts the
+  # OpenCode setup uses. Names end with a price tag for the model picker: $ under $0.50 blended (3 parts input to 1 output), $$ under
   # $3, $$$ under $6, $$$$ above; then input / output per 1M tokens (OpenRouter, 2026-12-17).
   # Every model has its real window and its own compaction point (compactAt), with the reason
   # beside it; checked 2026-12-18 against the hosts OpenRouter lists, the model cards,
@@ -187,6 +187,17 @@ let
       contextWindow = 1000000;
       maxTokens = 128000;
       compactAt = 150000; # Anthropic's own compaction default; no recall curve published
+    }
+    {
+      # Fewer refusals than plain DeepSeek (a V3.2 variant for roleplay and stories), with tools.
+      # Its only host, AionLabs, isn't zero-retention: the one exception to noRetention.
+      id = "aion-labs/aion-2.0";
+      name = "Aion 2.0, keeps data $$ ($0.80 in / $1.60 out)";
+      cost = price 0.80 1.60 0.20;
+      compat.openRouterRouting = { data_collection = "deny"; };
+      contextWindow = 131072;
+      maxTokens = 32768; # the host's cap
+      compactAt = 90000; # leaves room for a full reply; no recall curve published
     }
   ];
   defaultModel = "deepseek/deepseek-v4.1-flash-1214";
